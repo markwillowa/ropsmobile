@@ -221,7 +221,7 @@ const LENGTHS := {
 	0x01D3: 35, # ZC_SOUND
 	0x01D4: 6, # ZC_OPEN_EDITDLGSTR
 	0x01D6: 4, # ZC_NOTIFY_MAPPROPERTY2
-	0x01D7: 11, # clif_packetdb
+	0x01D7: 15, # PACKET_ZC_SPRITE_CHANGE (sendLookType)
 	0x01D8: 54, # clif_packetdb
 	0x01D9: 53, # clif_packetdb
 	0x01DA: 60, # clif_packetdb

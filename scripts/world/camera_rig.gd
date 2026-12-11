@@ -20,6 +20,7 @@ func set_target(node: Node3D, snap: bool = false) -> void:
 	target_node = node
 	if snap and target_node != null:
 		global_position = target_node.global_position
+		_apply_camera_offset()
 
 
 func zoom_by(delta_distance: float) -> void:
@@ -72,5 +73,4 @@ func _apply_camera_offset() -> void:
 		sin(pitch_rad),
 		cos(yaw_rad) * cos(pitch_rad)
 	) * distance
-	camera.position = offset
-	camera.look_at(Vector3.ZERO, Vector3.UP)
+	camera.transform = Transform3D(Basis.looking_at(-offset, Vector3.UP), offset)

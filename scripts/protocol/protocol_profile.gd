@@ -257,7 +257,7 @@ static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 	p.register_ignored_packet(0x00BE, 5)   # ZC_STATUS_CHANGE
 	p.register_ignored_packet(0x013A, 4)   # ZC_ATTACK_RANGE
 	p.register_ignored_packet(0x00B6, 6)   # ZC_SPRITE_CHANGE
-	p.register_ignored_packet(0x01D7, 11)  # ZC_SPRITE_CHANGE2
+	p.register_ignored_packet(0x01D7, 15)  # ZC_SPRITE_CHANGE2 (15 bytes for PACKETVER >= 20180704/20181121)
 	p.register_ignored_packet(0x008E, -1)  # ZC_NOTIFY_PLAYERCHAT
 	p.register_ignored_packet(0x009A, -1)  # ZC_BROADCAST
 	p.register_ignored_packet(0x0080, 7)   # ZC_NOTIFY_VANISH
@@ -268,6 +268,9 @@ static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 	p.register_ignored_packet(0x0ACB, 12)  # ZC_LONGLONGPAR_CHANGE
 	p.register_ignored_packet(0x0ADE, 6)   # ZC_REPUTE / misc
 	p.register_ignored_packet(0x0B1D, 2)   # ZC_PING_LIVE
+	p.register_ignored_packet(0x0AC2, -1)  # ZC_MAIL_LIST (rodexmailList)
+	p.register_ignored_packet(0x0AE4, 89)  # ZC_ADD_MEMBER_TO_GROUP (partymemberinfo)
+	p.register_ignored_packet(0x0AE5, -1)  # ZC_GROUP_LIST (partyinfo)
 
 
 ## Loads overrides from a Godot ConfigFile (e.g. res://config/local_server.cfg).

@@ -73,6 +73,12 @@ func _test_grid_coords() -> void:
 	rig.yaw_deg = 0.0
 	_assert_eq(rig.joystick_to_grid_step(Vector2(0, -1), 3), Vector2i(0, 3), "Joystick up walks North (+Y)")
 	_assert_eq(rig.joystick_to_grid_step(Vector2(1, 0), 3), Vector2i(3, 0), "Joystick right walks East (+X)")
+	var cam := Camera3D.new()
+	rig.add_child(cam)
+	rig.camera = cam
+	rig.position = Vector3(156.5, 0.0, -187.5)
+	rig.orbit_by(22.5)
+	_assert(cam.transform.basis.z.dot(cam.position.normalized()) > 0.99, "CameraRig looks toward local origin even away from world (0,0,0)")
 	rig.free()
 
 
@@ -327,6 +333,7 @@ func _test_create_character() -> void:
 	_assert_eq(str(session.characters[0]["name"]), "NewHero", "Created character name decoded")
 	_assert_eq(int(session.characters[0]["max_hp"]), 40, "Created character HP decoded")
 	_assert_eq(session.state, GameSession.State.CHAR_LIST_READY, "Still at char select after create")
+	session.free()
 
 
 func _test_session_20211103_pinned_flow() -> void:
@@ -386,6 +393,11 @@ func _test_session_20211103_pinned_flow() -> void:
 	burst.write_u16(0x0B0B) # ZC_INVENTORY_END (fixed 4)
 	burst.write_u8(0)
 	burst.write_u8(0)
+	burst.write_u16(0x01D7) # ZC_SPRITE_CHANGE2 (15 bytes in 20211103; trailing val2=0 must not look like 0x0000)
+	burst.write_u32(2000002)
+	burst.write_u8(2) # LOOK_WEAPON
+	burst.write_u32(0)
+	burst.write_u32(0)
 	burst.write_u16(0x09C1) # ZC_C_MARKERINFO (fixed 10, not handled by the client)
 	burst.write_u32(1)
 	burst.write_u16(10)

@@ -139,7 +139,7 @@ func _refresh_page() -> void:
 			else:
 				RopsTheme.style_secondary_button(btn, 8)
 		else:
-			btn.text = "#%d\n\n+\nEmpty Slot" % (slot_idx + 1)
+			btn.text = "#%d\n\n+\nCreate New" % (slot_idx + 1)
 			var empty_sb := RopsTheme.make_panel_style(Color(0.90, 0.87, 0.80, 0.90), Color(0.68, 0.63, 0.52), 8, 2 if is_selected else 1)
 			empty_sb.shadow_size = 0
 			btn.add_theme_stylebox_override("normal", empty_sb)
