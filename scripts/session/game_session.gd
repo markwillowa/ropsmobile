@@ -37,8 +37,13 @@ signal player_position_corrected(pos: Vector2i)
 signal skills_updated(skills: Array, skill_points: int)
 signal skill_cast_result(ok: bool, skill_id: int, level: int, message: String, target_id: int, ground_pos: Vector2i)
 signal hotbar_updated(slots: Array)
+signal ping_updated(ping_ms: int)
 signal session_error(message: String)
 signal reconnect_prompted(reason: String)
+
+var auto_select_single_server: bool = true
+var ping_ms: int = 0
+var _last_ping_sent_msec: int = 0
 
 var profile: ProtocolProfile
 var transport: ClientTransport
@@ -128,7 +133,8 @@ func step(delta: float) -> void:
 		_keepalive_elapsed += delta
 		if _keepalive_elapsed >= KEEPALIVE_INTERVAL_SEC:
 			_keepalive_elapsed = 0.0
-			_send_map_packet(RAthenaPackets.encode_cz_request_time(profile, Time.get_ticks_msec()))
+			_last_ping_sent_msec = Time.get_ticks_msec()
+			_send_map_packet(RAthenaPackets.encode_cz_request_time(profile, _last_ping_sent_msec))
 
 		if _awaiting_resume_pong:
 			_resume_pong_elapsed += delta
@@ -160,7 +166,8 @@ func on_app_resumed() -> void:
 		return
 	_awaiting_resume_pong = true
 	_resume_pong_elapsed = 0.0
-	_send_map_packet(RAthenaPackets.encode_cz_request_time(profile, Time.get_ticks_msec()))
+	_last_ping_sent_msec = Time.get_ticks_msec()
+	_send_map_packet(RAthenaPackets.encode_cz_request_time(profile, _last_ping_sent_msec))
 
 
 func begin_login(host: String, port: int, username: String, password: String) -> void:
@@ -409,7 +416,7 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		transport.close("")
 		_set_state(State.CHAR_SERVER_SELECT, "Login accepted. %d character server(s) available." % char_servers.size())
 		char_servers_received.emit(char_servers)
-		if char_servers.size() == 1:
+		if auto_select_single_server and char_servers.size() == 1:
 			connect_to_char_server(0)
 		return
 
@@ -479,6 +486,9 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 	if opcode == profile.get_opcode("ZC_NOTIFY_TIME"):
 		_awaiting_resume_pong = false
 		_resume_pong_elapsed = 0.0
+		if _last_ping_sent_msec > 0:
+			ping_ms = maxi(Time.get_ticks_msec() - _last_ping_sent_msec, 1)
+			ping_updated.emit(ping_ms)
 		return
 
 	if opcode == profile.get_opcode("SC_NOTIFY_BAN"):

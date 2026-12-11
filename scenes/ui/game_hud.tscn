@@ -1,6 +1,8 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/game_hud.gd" id="1_hud"]
+[ext_resource type="Script" path="res://scripts/ui/virtual_joystick.gd" id="2_joy"]
+[ext_resource type="Script" path="res://scripts/ui/minimap_widget.gd" id="3_map"]
 
 [node name="GameHUD" type="Control"]
 layout_mode = 3
@@ -12,119 +14,324 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("1_hud")
 
-[node name="TopLeftPanel" type="PanelContainer" parent="."]
+[node name="TopLeftCluster" type="VBoxContainer" parent="."]
 layout_mode = 0
 offset_left = 14.0
-offset_top = 14.0
-offset_right = 310.0
-offset_bottom = 146.0
+offset_top = 12.0
+offset_right = 336.0
+offset_bottom = 176.0
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="StatusCard" type="PanelContainer" parent="TopLeftCluster"]
+layout_mode = 2
 mouse_filter = 0
 
-[node name="Margin" type="MarginContainer" parent="TopLeftPanel"]
+[node name="Margin" type="MarginContainer" parent="TopLeftCluster/StatusCard"]
 layout_mode = 2
-theme_override_constants/margin_left = 12
+theme_override_constants/margin_left = 10
 theme_override_constants/margin_top = 8
 theme_override_constants/margin_right = 12
 theme_override_constants/margin_bottom = 8
 
-[node name="VBox" type="VBoxContainer" parent="TopLeftPanel/Margin"]
+[node name="HBox" type="HBoxContainer" parent="TopLeftCluster/StatusCard/Margin"]
 layout_mode = 2
-theme_override_constants/separation = 5
+theme_override_constants/separation = 10
 
-[node name="NameLabel" type="Label" parent="TopLeftPanel/Margin/VBox"]
+[node name="BadgeCol" type="CenterContainer" parent="TopLeftCluster/StatusCard/Margin/HBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 15
-text = "Adventurer Lv.1 / 1"
 
-[node name="HPBar" type="ProgressBar" parent="TopLeftPanel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 22)
+[node name="LevelBadge" type="PanelContainer" parent="TopLeftCluster/StatusCard/Margin/HBox/BadgeCol"]
+custom_minimum_size = Vector2(54, 54)
+layout_mode = 2
+
+[node name="Label" type="Label" parent="TopLeftCluster/StatusCard/Margin/HBox/BadgeCol/LevelBadge"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "1
+J1"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="BarsCol" type="VBoxContainer" parent="TopLeftCluster/StatusCard/Margin/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="NameLabel" type="Label" parent="TopLeftCluster/StatusCard/Margin/HBox/BarsCol"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Adventurer"
+
+[node name="HPBar" type="ProgressBar" parent="TopLeftCluster/StatusCard/Margin/HBox/BarsCol"]
+custom_minimum_size = Vector2(0, 18)
 layout_mode = 2
 show_percentage = false
 
-[node name="HPLabel" type="Label" parent="TopLeftPanel/Margin/VBox/HPBar"]
+[node name="HPLabel" type="Label" parent="TopLeftCluster/StatusCard/Margin/HBox/BarsCol/HPBar"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 11
 text = "HP 0 / 0"
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="SPBar" type="ProgressBar" parent="TopLeftPanel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 22)
+[node name="SPBar" type="ProgressBar" parent="TopLeftCluster/StatusCard/Margin/HBox/BarsCol"]
+custom_minimum_size = Vector2(0, 18)
 layout_mode = 2
 show_percentage = false
 
-[node name="SPLabel" type="Label" parent="TopLeftPanel/Margin/VBox/SPBar"]
+[node name="SPLabel" type="Label" parent="TopLeftCluster/StatusCard/Margin/HBox/BarsCol/SPBar"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 11
 text = "SP 0 / 0"
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="MapCoordLabel" type="Label" parent="TopLeftPanel/Margin/VBox"]
+[node name="MapCoordLabel" type="Label" parent="TopLeftCluster/StatusCard/Margin/HBox/BarsCol"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 13
-text = "map (0, 0)"
+theme_override_colors/font_color = Color(0.84, 0.87, 0.86, 1)
+theme_override_font_sizes/font_size = 11
+text = "prontera (0, 0)"
 
-[node name="TopRightRow" type="HBoxContainer" parent="."]
+[node name="QuickMenuRow" type="HBoxContainer" parent="TopLeftCluster"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="SkillsButton" type="Button" parent="TopLeftCluster/QuickMenuRow"]
+custom_minimum_size = Vector2(92, 34)
+layout_mode = 2
+text = "Skills"
+
+[node name="CamResetButton" type="Button" parent="TopLeftCluster/QuickMenuRow"]
+custom_minimum_size = Vector2(96, 34)
+layout_mode = 2
+text = "Reset Cam"
+
+[node name="DisconnectButton" type="Button" parent="TopLeftCluster/QuickMenuRow"]
+custom_minimum_size = Vector2(88, 34)
+layout_mode = 2
+text = "Log Out"
+
+[node name="TopRightCluster" type="VBoxContainer" parent="."]
 layout_mode = 1
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -250.0
-offset_top = 14.0
+offset_left = -164.0
+offset_top = 12.0
 offset_right = -14.0
-offset_bottom = 64.0
+offset_bottom = 204.0
 grow_horizontal = 0
 mouse_filter = 2
-theme_override_constants/separation = 8
-alignment = 2
+theme_override_constants/separation = 6
+alignment = 0
 
-[node name="SkillsButton" type="Button" parent="TopRightRow"]
-custom_minimum_size = Vector2(110, 48)
+[node name="TelemetryPanel" type="PanelContainer" parent="TopRightCluster"]
 layout_mode = 2
-text = "Skills"
-
-[node name="DisconnectButton" type="Button" parent="TopRightRow"]
-custom_minimum_size = Vector2(110, 48)
-layout_mode = 2
-text = "Log Out"
-
-[node name="BottomHotbarPanel" type="PanelContainer" parent="."]
-layout_mode = 1
-anchors_preset = 7
-anchor_left = 0.5
-anchor_top = 1.0
-anchor_right = 0.5
-anchor_bottom = 1.0
-offset_left = -290.0
-offset_top = -96.0
-offset_right = 290.0
-offset_bottom = -12.0
-grow_horizontal = 2
-grow_vertical = 0
 mouse_filter = 0
 
-[node name="Margin" type="MarginContainer" parent="BottomHotbarPanel"]
+[node name="Margin" type="MarginContainer" parent="TopRightCluster/TelemetryPanel"]
 layout_mode = 2
 theme_override_constants/margin_left = 8
-theme_override_constants/margin_top = 8
+theme_override_constants/margin_top = 4
 theme_override_constants/margin_right = 8
-theme_override_constants/margin_bottom = 8
+theme_override_constants/margin_bottom = 4
 
-[node name="HotbarRow" type="HBoxContainer" parent="BottomHotbarPanel/Margin"]
+[node name="TelemetryLabel" type="Label" parent="TopRightCluster/TelemetryPanel/Margin"]
 layout_mode = 2
-theme_override_constants/separation = 8
-alignment = 1
+theme_override_font_sizes/font_size = 11
+text = "60 FPS  -- ms"
+horizontal_alignment = 1
+
+[node name="MinimapFrame" type="Control" parent="TopRightCluster"]
+custom_minimum_size = Vector2(146, 126)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="MinimapWidget" type="Control" parent="TopRightCluster/MinimapFrame"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -62.0
+offset_top = -62.0
+offset_right = 62.0
+offset_bottom = 62.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("3_map")
+
+[node name="ZoomOutBtn" type="Button" parent="TopRightCluster/MinimapFrame"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 0
+offset_left = 4.0
+offset_top = 92.0
+offset_right = 32.0
+offset_bottom = 120.0
+text = "-"
+
+[node name="ZoomInBtn" type="Button" parent="TopRightCluster/MinimapFrame"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 0
+offset_left = 114.0
+offset_top = 92.0
+offset_right = 142.0
+offset_bottom = 120.0
+text = "+"
+
+[node name="MapBadge" type="PanelContainer" parent="TopRightCluster"]
+layout_mode = 2
+mouse_filter = 0
+
+[node name="Margin" type="MarginContainer" parent="TopRightCluster/MapBadge"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 3
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 3
+
+[node name="MapLabel" type="Label" parent="TopRightCluster/MapBadge/Margin"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "prontera"
+horizontal_alignment = 1
+
+[node name="JoystickAnchor" type="Control" parent="."]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 26.0
+offset_top = -178.0
+offset_right = 186.0
+offset_bottom = -18.0
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="VirtualJoystick" type="Control" parent="JoystickAnchor"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("2_joy")
+
+[node name="RightControlsAnchor" type="Control" parent="."]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -332.0
+offset_top = -316.0
+offset_right = -16.0
+offset_bottom = -16.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="OrbitLeftBtn" type="Button" parent="RightControlsAnchor"]
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 0
+offset_left = 194.0
+offset_top = 10.0
+offset_right = 238.0
+offset_bottom = 54.0
+text = "↶"
+
+[node name="OrbitRightBtn" type="Button" parent="RightControlsAnchor"]
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 0
+offset_left = 254.0
+offset_top = 10.0
+offset_right = 298.0
+offset_bottom = 54.0
+text = "↷"
+
+[node name="PrimaryActionBtn" type="Button" parent="RightControlsAnchor"]
+custom_minimum_size = Vector2(96, 96)
+layout_mode = 0
+offset_left = 204.0
+offset_top = 184.0
+offset_right = 300.0
+offset_bottom = 280.0
+theme_override_font_sizes/font_size = 13
+text = "SKILLS"
+
+[node name="SkillPad0" type="Button" parent="RightControlsAnchor"]
+custom_minimum_size = Vector2(68, 68)
+layout_mode = 0
+offset_left = 112.0
+offset_top = 216.0
+offset_right = 180.0
+offset_bottom = 284.0
+theme_override_font_sizes/font_size = 11
+text = "+"
+
+[node name="SkillPad1" type="Button" parent="RightControlsAnchor"]
+custom_minimum_size = Vector2(68, 68)
+layout_mode = 0
+offset_left = 122.0
+offset_top = 136.0
+offset_right = 190.0
+offset_bottom = 204.0
+theme_override_font_sizes/font_size = 11
+text = "+"
+
+[node name="SkillPad2" type="Button" parent="RightControlsAnchor"]
+custom_minimum_size = Vector2(68, 68)
+layout_mode = 0
+offset_left = 194.0
+offset_top = 92.0
+offset_right = 262.0
+offset_bottom = 160.0
+theme_override_font_sizes/font_size = 11
+text = "+"
+
+[node name="SkillPad3" type="Button" parent="RightControlsAnchor"]
+custom_minimum_size = Vector2(68, 68)
+layout_mode = 0
+offset_left = 28.0
+offset_top = 216.0
+offset_right = 96.0
+offset_bottom = 284.0
+theme_override_font_sizes/font_size = 11
+text = "+"
+
+[node name="SkillPad4" type="Button" parent="RightControlsAnchor"]
+custom_minimum_size = Vector2(68, 68)
+layout_mode = 0
+offset_left = 40.0
+offset_top = 132.0
+offset_right = 108.0
+offset_bottom = 200.0
+theme_override_font_sizes/font_size = 11
+text = "+"
+
+[node name="SkillPad5" type="Button" parent="RightControlsAnchor"]
+custom_minimum_size = Vector2(68, 68)
+layout_mode = 0
+offset_left = 110.0
+offset_top = 56.0
+offset_right = 178.0
+offset_bottom = 124.0
+theme_override_font_sizes/font_size = 11
+text = "+"
 
 [node name="GroundTargetBanner" type="PanelContainer" parent="."]
 visible = false
@@ -135,7 +342,7 @@ anchor_right = 0.5
 offset_left = -210.0
 offset_top = 16.0
 offset_right = 210.0
-offset_bottom = 68.0
+offset_bottom = 66.0
 grow_horizontal = 2
 mouse_filter = 0
 
@@ -156,7 +363,7 @@ size_flags_horizontal = 3
 text = "Tap a map tile to cast"
 
 [node name="CancelButton" type="Button" parent="GroundTargetBanner/Margin/HBox"]
-custom_minimum_size = Vector2(84, 36)
+custom_minimum_size = Vector2(84, 34)
 layout_mode = 2
 text = "Cancel"
 
@@ -169,9 +376,9 @@ anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
 offset_left = -220.0
-offset_top = -148.0
+offset_top = -62.0
 offset_right = 220.0
-offset_bottom = -108.0
+offset_bottom = -20.0
 grow_horizontal = 2
 grow_vertical = 0
 mouse_filter = 2
@@ -216,7 +423,7 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Panel" type="PanelContainer" parent="ReconnectOverlay/CenterContainer"]
-custom_minimum_size = Vector2(460, 0)
+custom_minimum_size = Vector2(440, 0)
 layout_mode = 2
 
 [node name="Margin" type="MarginContainer" parent="ReconnectOverlay/CenterContainer/Panel"]
@@ -232,12 +439,14 @@ theme_override_constants/separation = 12
 
 [node name="Title" type="Label" parent="ReconnectOverlay/CenterContainer/Panel/Margin/VBox"]
 layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.15, 0.18, 1)
 theme_override_font_sizes/font_size = 20
 text = "Connection Interrupted"
 horizontal_alignment = 1
 
 [node name="ReasonLabel" type="Label" parent="ReconnectOverlay/CenterContainer/Panel/Margin/VBox"]
 layout_mode = 2
+theme_override_colors/font_color = Color(0.24, 0.27, 0.30, 1)
 text = "Session dropped while backgrounded."
 horizontal_alignment = 1
 autowrap_mode = 3
@@ -247,13 +456,13 @@ layout_mode = 2
 theme_override_constants/separation = 10
 
 [node name="BackToLoginButton" type="Button" parent="ReconnectOverlay/CenterContainer/Panel/Margin/VBox/ButtonRow"]
-custom_minimum_size = Vector2(0, 46)
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Back to Login"
 
 [node name="ReconnectButton" type="Button" parent="ReconnectOverlay/CenterContainer/Panel/Margin/VBox/ButtonRow"]
-custom_minimum_size = Vector2(0, 46)
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Reconnect"

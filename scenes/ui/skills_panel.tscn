@@ -20,7 +20,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 0
-color = Color(0.05, 0.07, 0.11, 0.65)
+color = Color(0.04, 0.06, 0.09, 0.58)
 
 [node name="CenterContainer" type="CenterContainer" parent="."]
 layout_mode = 1
@@ -31,103 +31,123 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Panel" type="PanelContainer" parent="CenterContainer"]
-custom_minimum_size = Vector2(860, 480)
+custom_minimum_size = Vector2(840, 450)
 layout_mode = 2
 mouse_filter = 0
 
-[node name="Margin" type="MarginContainer" parent="CenterContainer/Panel"]
+[node name="VBox" type="VBoxContainer" parent="CenterContainer/Panel"]
 layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="HeaderBar" type="ColorRect" parent="CenterContainer/Panel/VBox"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+color = Color(0.086, 0.173, 0.212, 1)
+
+[node name="Margin" type="MarginContainer" parent="CenterContainer/Panel/VBox/HeaderBar"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_right = 12
+
+[node name="HBox" type="HBoxContainer" parent="CenterContainer/Panel/VBox/HeaderBar/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="CenterContainer/Panel/VBox/HeaderBar/Margin/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 18
+text = "Skills"
+
+[node name="PointsLabel" type="Label" parent="CenterContainer/Panel/VBox/HeaderBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.84, 0.49, 1)
+theme_override_font_sizes/font_size = 15
+text = "Skill Points: 0"
+
+[node name="CloseButton" type="Button" parent="CenterContainer/Panel/VBox/HeaderBar/Margin/HBox"]
+custom_minimum_size = Vector2(84, 30)
+layout_mode = 2
+text = "Close"
+
+[node name="BodyMargin" type="MarginContainer" parent="CenterContainer/Panel/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
 theme_override_constants/margin_left = 18
 theme_override_constants/margin_top = 14
 theme_override_constants/margin_right = 18
 theme_override_constants/margin_bottom = 14
 
-[node name="VBox" type="VBoxContainer" parent="CenterContainer/Panel/Margin"]
+[node name="Body" type="HBoxContainer" parent="CenterContainer/Panel/VBox/BodyMargin"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 18
 
-[node name="Header" type="HBoxContainer" parent="CenterContainer/Panel/Margin/VBox"]
-layout_mode = 2
-
-[node name="Title" type="Label" parent="CenterContainer/Panel/Margin/VBox/Header"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 20
-text = "Skills"
-
-[node name="PointsLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Header"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 16
-text = "Skill Points: 0"
-
-[node name="CloseButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/Header"]
-custom_minimum_size = Vector2(96, 42)
-layout_mode = 2
-text = "Close"
-
-[node name="Body" type="HBoxContainer" parent="CenterContainer/Panel/Margin/VBox"]
-layout_mode = 2
-size_flags_vertical = 3
-theme_override_constants/separation = 16
-
-[node name="ListScroll" type="ScrollContainer" parent="CenterContainer/Panel/Margin/VBox/Body"]
-custom_minimum_size = Vector2(360, 0)
+[node name="ListScroll" type="ScrollContainer" parent="CenterContainer/Panel/VBox/BodyMargin/Body"]
+custom_minimum_size = Vector2(340, 0)
 layout_mode = 2
 size_flags_vertical = 3
 
-[node name="SkillList" type="VBoxContainer" parent="CenterContainer/Panel/Margin/VBox/Body/ListScroll"]
+[node name="SkillList" type="VBoxContainer" parent="CenterContainer/Panel/VBox/BodyMargin/Body/ListScroll"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 6
 
-[node name="Inspector" type="VBoxContainer" parent="CenterContainer/Panel/Margin/VBox/Body"]
+[node name="Inspector" type="VBoxContainer" parent="CenterContainer/Panel/VBox/BodyMargin/Body"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 10
 
-[node name="TitleLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+[node name="TitleLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(0.12, 0.15, 0.18, 1)
+theme_override_font_sizes/font_size = 19
 text = "Select a skill"
 
-[node name="MetaLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+[node name="MetaLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
+theme_override_colors/font_color = Color(0.18, 0.34, 0.32, 1)
 theme_override_font_sizes/font_size = 14
 text = ""
 autowrap_mode = 3
 
-[node name="DescLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+[node name="DescLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
 size_flags_vertical = 3
+theme_override_colors/font_color = Color(0.22, 0.24, 0.27, 1)
 text = ""
 autowrap_mode = 3
 
-[node name="ActionRow" type="HBoxContainer" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+[node name="ActionRow" type="HBoxContainer" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="LevelUpButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector/ActionRow"]
-custom_minimum_size = Vector2(120, 46)
+[node name="LevelUpButton" type="Button" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector/ActionRow"]
+custom_minimum_size = Vector2(124, 44)
 layout_mode = 2
 text = "Level Up (+1)"
 
-[node name="AssignButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector/ActionRow"]
-custom_minimum_size = Vector2(150, 46)
+[node name="AssignButton" type="Button" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector/ActionRow"]
+custom_minimum_size = Vector2(154, 44)
 layout_mode = 2
 text = "Assign to Hotbar"
 
-[node name="CastButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector/ActionRow"]
-custom_minimum_size = Vector2(110, 46)
+[node name="CastButton" type="Button" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector/ActionRow"]
+custom_minimum_size = Vector2(114, 44)
 layout_mode = 2
 text = "Cast Skill"
 
-[node name="SlotPickerRow" type="HBoxContainer" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+[node name="SlotPickerRow" type="HBoxContainer" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 visible = false
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="FeedbackLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
-modulate = Color(0.75, 0.92, 1, 1)
+[node name="FeedbackLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
+theme_override_colors/font_color = Color(0.11, 0.36, 0.31, 1)
 text = ""
 autowrap_mode = 3

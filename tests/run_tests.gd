@@ -67,6 +67,12 @@ func _test_grid_coords() -> void:
 	_assert_eq(mv["sx0"], 3, "MoveData sx0")
 	_assert_eq(mv["sy0"], 9, "MoveData sy0")
 
+	var rig := CameraRig.new()
+	rig.yaw_deg = 0.0
+	_assert_eq(rig.joystick_to_grid_step(Vector2(0, -1), 3), Vector2i(0, 3), "Joystick up walks North (+Y)")
+	_assert_eq(rig.joystick_to_grid_step(Vector2(1, 0), 3), Vector2i(3, 0), "Joystick right walks East (+X)")
+	rig.free()
+
 
 func _test_packet_buffer_framing() -> void:
 	var buf := PacketBuffer.new()
@@ -253,8 +259,11 @@ func _test_session_20211103_pinned_flow() -> void:
 
 	var mock := MockTransport.new()
 	var session := GameSession.new(prof, mock)
+	session.auto_select_single_server = false
 	session.begin_login("127.0.0.1", 6900, "fixture_user", "fixture_secret")
 	mock.push_server_bytes(_build_ac_accept_login_0ac4(2000002, 333, 444, 0, "127.0.0.1", 6121, "PinnedRO"))
+	_assert_eq(session.state, GameSession.State.CHAR_SERVER_SELECT, "Pauses at CHAR_SERVER_SELECT when auto_select_single_server=false")
+	session.connect_to_char_server(0)
 
 	var aid_echo := ByteWriter.new()
 	aid_echo.write_u32(2000002)

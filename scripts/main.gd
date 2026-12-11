@@ -20,6 +20,7 @@ func _ready() -> void:
 	var endpoint: Dictionary = cfg_res["endpoint"]
 
 	session = GameSession.new(profile, TcpTransport.new())
+	session.auto_select_single_server = false
 	session.name = "GameSession"
 	add_child(session)
 
@@ -34,6 +35,10 @@ func _ready() -> void:
 
 func _connect_signals() -> void:
 	login_screen.login_requested.connect(_on_login_requested)
+	login_screen.server_selected.connect(func(idx: int):
+		session.connect_to_char_server(idx)
+	)
+	login_screen.server_select_cancelled.connect(_on_back_to_login)
 	char_select_screen.character_selected.connect(_on_character_selected)
 	char_select_screen.back_requested.connect(_on_back_to_login)
 
@@ -41,6 +46,20 @@ func _connect_signals() -> void:
 	game_hud.disconnect_pressed.connect(_on_back_to_login)
 	game_hud.reconnect_pressed.connect(_on_back_to_login)
 	game_hud.hotbar_skill_triggered.connect(_on_trigger_skill_cast)
+	game_hud.joystick_move_step.connect(func(dir: Vector2):
+		game_world.step_move_from_joystick(dir)
+	)
+	game_hud.camera_orbit_requested.connect(func(delta_deg: float):
+		game_world.orbit_camera(delta_deg)
+		game_hud.set_camera_yaw(game_world.get_camera_yaw_deg())
+	)
+	game_hud.camera_zoom_requested.connect(func(delta_dist: float):
+		game_world.zoom_camera(delta_dist)
+	)
+	game_hud.camera_reset_requested.connect(func():
+		game_world.reset_camera()
+		game_hud.set_camera_yaw(game_world.get_camera_yaw_deg())
+	)
 	game_hud.ground_target_cancelled.connect(func():
 		_pending_ground_skill_id = 0
 		game_world.set_ground_target_mode(false)
@@ -59,6 +78,7 @@ func _connect_signals() -> void:
 	session.state_changed.connect(_on_session_state_changed)
 	session.login_failed.connect(_on_login_failed)
 	session.session_error.connect(_on_session_error)
+	session.char_servers_received.connect(_on_char_servers_received)
 	session.character_list_received.connect(_on_character_list_received)
 	session.map_entered.connect(_on_map_entered)
 	session.skills_updated.connect(_on_skills_updated)
@@ -138,7 +158,12 @@ func _on_session_error(message: String) -> void:
 		_show_only_screen("login")
 
 
+func _on_char_servers_received(servers: Array) -> void:
+	login_screen.show_server_select(servers)
+
+
 func _on_character_list_received(characters: Array) -> void:
+	login_screen.hide_server_select()
 	char_select_screen.set_characters(characters)
 	_show_only_screen("char_select")
 

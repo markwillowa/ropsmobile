@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/char_select_screen.gd" id="1_char"]
+[ext_resource type="Texture2D" path="res://assets/ui/login_backdrop.jpg" id="2_bg"]
 
 [node name="CharSelectScreen" type="Control"]
 layout_mode = 3
@@ -11,14 +12,25 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_char")
 
-[node name="Backdrop" type="ColorRect" parent="."]
+[node name="BackdropTex" type="TextureRect" parent="."]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.10, 0.14, 0.20, 0.92)
+texture = ExtResource("2_bg")
+expand_mode = 1
+stretch_mode = 6
+
+[node name="Dimmer" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.05, 0.08, 0.11, 0.32)
 
 [node name="CenterContainer" type="CenterContainer" parent="."]
 layout_mode = 1
@@ -28,53 +40,303 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Panel" type="PanelContainer" parent="CenterContainer"]
-custom_minimum_size = Vector2(620, 420)
+[node name="WindowPanel" type="PanelContainer" parent="CenterContainer"]
+custom_minimum_size = Vector2(820, 440)
 layout_mode = 2
 
-[node name="Margin" type="MarginContainer" parent="CenterContainer/Panel"]
+[node name="VBox" type="VBoxContainer" parent="CenterContainer/WindowPanel"]
 layout_mode = 2
-theme_override_constants/margin_left = 20
-theme_override_constants/margin_top = 16
-theme_override_constants/margin_right = 20
-theme_override_constants/margin_bottom = 16
+theme_override_constants/separation = 0
 
-[node name="VBox" type="VBoxContainer" parent="CenterContainer/Panel/Margin"]
+[node name="HeaderBar" type="ColorRect" parent="CenterContainer/WindowPanel/VBox"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+color = Color(0.086, 0.173, 0.212, 1)
+
+[node name="Margin" type="MarginContainer" parent="CenterContainer/WindowPanel/VBox/HeaderBar"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_right = 14
+
+[node name="HBox" type="HBoxContainer" parent="CenterContainer/WindowPanel/VBox/HeaderBar/Margin"]
+layout_mode = 2
+
+[node name="TitleLabel" type="Label" parent="CenterContainer/WindowPanel/VBox/HeaderBar/Margin/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 16
+text = "Select Character"
+
+[node name="SlotsCountLabel" type="Label" parent="CenterContainer/WindowPanel/VBox/HeaderBar/Margin/HBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "0 / 9 Slots"
+
+[node name="BodyMargin" type="MarginContainer" parent="CenterContainer/WindowPanel/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 14
+
+[node name="HBox" type="HBoxContainer" parent="CenterContainer/WindowPanel/VBox/BodyMargin"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="LeftCol" type="VBoxContainer" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="Title" type="Label" parent="CenterContainer/Panel/Margin/VBox"]
+[node name="SlotGrid" type="GridContainer" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/LeftCol"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
-text = "Select Character"
-horizontal_alignment = 1
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 10
+columns = 3
 
-[node name="Scroll" type="ScrollContainer" parent="CenterContainer/Panel/Margin/VBox"]
-custom_minimum_size = Vector2(0, 240)
+[node name="PageRow" type="HBoxContainer" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/LeftCol"]
 layout_mode = 2
-size_flags_vertical = 3
+theme_override_constants/separation = 8
+alignment = 1
 
-[node name="CharList" type="VBoxContainer" parent="CenterContainer/Panel/Margin/VBox/Scroll"]
+[node name="PrevPageButton" type="Button" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/LeftCol/PageRow"]
+custom_minimum_size = Vector2(44, 34)
+layout_mode = 2
+text = "<"
+
+[node name="PageLabel" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/LeftCol/PageRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.16, 0.19, 0.22, 1)
+text = "Page 1 / 2"
+
+[node name="NextPageButton" type="Button" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/LeftCol/PageRow"]
+custom_minimum_size = Vector2(44, 34)
+layout_mode = 2
+text = ">"
+
+[node name="RightCol" type="VBoxContainer" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
-[node name="DetailLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox"]
+[node name="CharHeader" type="ColorRect" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol"]
+custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
-text = "Waiting for character list..."
-autowrap_mode = 3
+color = Color(0.114, 0.231, 0.259, 1)
 
-[node name="ButtonRow" type="HBoxContainer" parent="CenterContainer/Panel/Margin/VBox"]
+[node name="Label" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/CharHeader"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 10.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_font_sizes/font_size = 13
+text = "Character"
+vertical_alignment = 1
+
+[node name="InfoGrid" type="GridContainer" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 3
+columns = 2
 
-[node name="BackButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/ButtonRow"]
-custom_minimum_size = Vector2(140, 48)
+[node name="LblName" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-text = "Disconnect"
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 13
+text = "Name"
 
-[node name="EnterButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/ButtonRow"]
-custom_minimum_size = Vector2(0, 48)
+[node name="ValName" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
 size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 13
+text = "—"
+
+[node name="LblJob" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 13
+text = "Job"
+
+[node name="ValJob" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 13
+text = "—"
+
+[node name="LblLevel" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 13
+text = "Level"
+
+[node name="ValLevel" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 13
+text = "—"
+
+[node name="LblMap" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 13
+text = "Map"
+
+[node name="ValMap" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 13
+text = "—"
+
+[node name="LblHP" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 13
+text = "HP"
+
+[node name="ValHP" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 13
+text = "—"
+
+[node name="LblSP" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 13
+text = "SP"
+
+[node name="ValSP" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 13
+text = "—"
+
+[node name="AttrHeader" type="ColorRect" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol"]
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+color = Color(0.114, 0.231, 0.259, 1)
+
+[node name="Label" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/AttrHeader"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 10.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_font_sizes/font_size = 13
+text = "Attributes"
+vertical_alignment = 1
+
+[node name="StatGrid" type="GridContainer" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol"]
+layout_mode = 2
+theme_override_constants/h_separation = 16
+theme_override_constants/v_separation = 2
+columns = 4
+
+[node name="LSTR" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 12
+text = "STR"
+
+[node name="ValSTR" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 12
+text = "—"
+
+[node name="LINT" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 12
+text = "INT"
+
+[node name="ValINT" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 12
+text = "—"
+
+[node name="LAGI" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 12
+text = "AGI"
+
+[node name="ValAGI" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 12
+text = "—"
+
+[node name="LDEX" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 12
+text = "DEX"
+
+[node name="ValDEX" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 12
+text = "—"
+
+[node name="LVIT" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 12
+text = "VIT"
+
+[node name="ValVIT" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 12
+text = "—"
+
+[node name="LLUK" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_font_sizes/font_size = 12
+text = "LUK"
+
+[node name="ValLUK" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_font_sizes/font_size = 12
+text = "—"
+
+[node name="HintLabel" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_colors/font_color = Color(0.32, 0.34, 0.36, 1)
+theme_override_font_sizes/font_size = 12
+text = "Select a character to continue."
+vertical_alignment = 2
+autowrap_mode = 3
+
+[node name="ButtonRow" type="HBoxContainer" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol"]
+layout_mode = 2
+theme_override_constants/separation = 10
+alignment = 2
+
+[node name="EnterButton" type="Button" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/ButtonRow"]
+custom_minimum_size = Vector2(130, 40)
+layout_mode = 2
 text = "Enter World"
+
+[node name="BackButton" type="Button" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/ButtonRow"]
+custom_minimum_size = Vector2(100, 40)
+layout_mode = 2
+text = "Disconnect"

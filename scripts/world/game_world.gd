@@ -45,6 +45,36 @@ func set_ground_target_mode(active: bool) -> void:
 	ground_target_mode = active
 
 
+func orbit_camera(delta_deg: float) -> void:
+	if camera_rig != null:
+		camera_rig.orbit_by(delta_deg)
+
+
+func reset_camera() -> void:
+	if camera_rig != null:
+		camera_rig.reset_view()
+
+
+func zoom_camera(delta_dist: float) -> void:
+	if camera_rig != null:
+		camera_rig.zoom_by(delta_dist)
+
+
+func get_camera_yaw_deg() -> float:
+	return camera_rig.get_yaw_deg() if camera_rig != null else 12.0
+
+
+func step_move_from_joystick(stick: Vector2) -> void:
+	if session == null or session.state != GameSession.State.IN_GAME or camera_rig == null:
+		return
+	var delta_cell := camera_rig.joystick_to_grid_step(stick, 3)
+	if delta_cell == Vector2i.ZERO:
+		return
+	var target := GridCoords.clamp_grid(session.confirmed_pos + delta_cell, 512, 512)
+	_show_target_marker(target)
+	session.request_move(target)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if session == null or session.state != GameSession.State.IN_GAME:
 		return
