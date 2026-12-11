@@ -1,0 +1,679 @@
+class_name GameSession
+extends Node
+## Authoritative client session state machine for rAthena login -> char -> map -> play.
+##
+## Strictly separates TCP transport, packet framing, obfuscation, and UI.
+## Never logs passwords or session tokens (login_id1 / login_id2).
+
+enum State {
+	DISCONNECTED,
+	CONNECTING_LOGIN,
+	AUTHENTICATING_LOGIN,
+	CHAR_SERVER_SELECT,
+	CONNECTING_CHAR,
+	AWAITING_CHAR_ECHO,
+	CHAR_LIST_READY,
+	SELECTING_CHAR,
+	CONNECTING_MAP,
+	AWAITING_MAP_ECHO,
+	LOADING_MAP,
+	IN_GAME,
+	RECONNECT_REQUIRED,
+	ERROR,
+}
+
+const HOTBAR_SIZE := 6
+const KEEPALIVE_INTERVAL_SEC := 12.0
+const RESUME_PING_TIMEOUT_SEC := 4.0
+
+signal state_changed(new_state: int, status_text: String)
+signal login_failed(message: String)
+signal char_servers_received(servers: Array)
+signal character_list_received(characters: Array)
+signal map_entered(map_name: String, grid_pos: Vector2i)
+signal player_stats_updated(stats: Dictionary)
+signal player_move_confirmed(src: Vector2i, dst: Vector2i, move_start_time: int)
+signal player_position_corrected(pos: Vector2i)
+signal skills_updated(skills: Array, skill_points: int)
+signal skill_cast_result(ok: bool, skill_id: int, level: int, message: String, target_id: int, ground_pos: Vector2i)
+signal hotbar_updated(slots: Array)
+signal session_error(message: String)
+signal reconnect_prompted(reason: String)
+
+var profile: ProtocolProfile
+var transport: ClientTransport
+var buffer := PacketBuffer.new()
+var obfuscation := PacketObfuscation.new()
+
+var state: int = State.DISCONNECTED
+var status_text: String = "Disconnected"
+
+## Session credentials/routing (never logged)
+var _login_host: String = "127.0.0.1"
+var _login_port: int = 6900
+var _pending_username: String = ""
+var _pending_password: String = ""
+var account_id: int = 0
+var _login_id1: int = 0
+var _login_id2: int = 0
+var sex: int = 0
+var char_servers: Array[Dictionary] = []
+var selected_char_server: Dictionary = {}
+var characters: Array[Dictionary] = []
+var selected_character: Dictionary = {}
+var current_map: String = ""
+var confirmed_pos := Vector2i.ZERO
+var map_x_size: int = 0
+var map_y_size: int = 0
+
+## Player stats & skills (authoritative server state)
+var player_stats: Dictionary = {
+	"name": "",
+	"base_level": 1,
+	"job_level": 1,
+	"hp": 0,
+	"max_hp": 0,
+	"sp": 0,
+	"max_sp": 0,
+	"skill_point": 0,
+	"speed": 150,
+}
+var skills: Array[Dictionary] = []
+var hotbar_slots: Array[int] = [0, 0, 0, 0, 0, 0]
+
+## Keepalive / background resume tracking
+var _keepalive_elapsed: float = 0.0
+var _awaiting_resume_pong: bool = false
+var _resume_pong_elapsed: float = 0.0
+var _was_paused_in_game: bool = false
+
+
+func _init(p_profile: ProtocolProfile = null, p_transport: ClientTransport = null) -> void:
+	profile = p_profile if p_profile != null else ProtocolProfile.create_rathena_20211103_pinned()
+	_attach_transport(p_transport if p_transport != null else TcpTransport.new())
+
+
+func _attach_transport(new_transport: ClientTransport) -> void:
+	if transport != null:
+		if transport.connected.is_connected(_on_transport_connected):
+			transport.connected.disconnect(_on_transport_connected)
+		if transport.disconnected.is_connected(_on_transport_disconnected):
+			transport.disconnected.disconnect(_on_transport_disconnected)
+		if transport.data_received.is_connected(_on_transport_data):
+			transport.data_received.disconnect(_on_transport_data)
+		if transport.transport_error.is_connected(_on_transport_error):
+			transport.transport_error.disconnect(_on_transport_error)
+
+	transport = new_transport
+	transport.connected.connect(_on_transport_connected)
+	transport.disconnected.connect(_on_transport_disconnected)
+	transport.data_received.connect(_on_transport_data)
+	transport.transport_error.connect(_on_transport_error)
+
+
+func set_profile(new_profile: ProtocolProfile) -> void:
+	profile = new_profile
+
+
+func _process(delta: float) -> void:
+	step(delta)
+
+
+## Explicit tick method so headless tests can drive session polling deterministically.
+func step(delta: float) -> void:
+	if transport != null:
+		transport.poll(delta)
+
+	if state == State.IN_GAME:
+		_keepalive_elapsed += delta
+		if _keepalive_elapsed >= KEEPALIVE_INTERVAL_SEC:
+			_keepalive_elapsed = 0.0
+			_send_map_packet(RAthenaPackets.encode_cz_request_time(profile, Time.get_ticks_msec()))
+
+		if _awaiting_resume_pong:
+			_resume_pong_elapsed += delta
+			if _resume_pong_elapsed >= RESUME_PING_TIMEOUT_SEC:
+				_awaiting_resume_pong = false
+				_enter_reconnect_required("Session timed out after returning from background.")
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		on_app_paused()
+	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		on_app_resumed()
+
+
+func on_app_paused() -> void:
+	if state == State.IN_GAME:
+		_was_paused_in_game = true
+
+
+func on_app_resumed() -> void:
+	if not _was_paused_in_game:
+		return
+	_was_paused_in_game = false
+	if state != State.IN_GAME:
+		return
+	if transport == null or not transport.is_connected_ok():
+		_enter_reconnect_required("Connection dropped while the app was in the background.")
+		return
+	_awaiting_resume_pong = true
+	_resume_pong_elapsed = 0.0
+	_send_map_packet(RAthenaPackets.encode_cz_request_time(profile, Time.get_ticks_msec()))
+
+
+func begin_login(host: String, port: int, username: String, password: String) -> void:
+	reset_session_data()
+	_login_host = host.strip_edges()
+	_login_port = port
+	_pending_username = username.strip_edges()
+	_pending_password = password
+	if _login_host.is_empty() or _login_port <= 0:
+		_set_error("Invalid login server host or port.")
+		return
+	if _pending_username.is_empty() or _pending_password.is_empty():
+		_pending_password = ""
+		_set_error("Username and password are required.")
+		return
+
+	obfuscation.configure(false, 0, 0, 0)
+	_set_state(State.CONNECTING_LOGIN, "Connecting to login server %s:%d..." % [_login_host, _login_port])
+	transport.connect_to_host(_login_host, _login_port, 10.0)
+
+
+func connect_to_char_server(server_index: int = 0) -> void:
+	if server_index < 0 or server_index >= char_servers.size():
+		_set_error("No character server available to connect.")
+		return
+	selected_char_server = char_servers[server_index]
+	var char_host := str(selected_char_server.get("ip", _login_host))
+	var char_port := int(selected_char_server.get("port", 6121))
+	if char_host == "0.0.0.0":
+		char_host = _login_host
+
+	buffer.clear()
+	obfuscation.configure(false, 0, 0, 0)
+	_set_state(State.CONNECTING_CHAR, "Connecting to character server %s:%d..." % [char_host, char_port])
+	transport.connect_to_host(char_host, char_port, 10.0)
+
+
+func select_character(slot_index: int) -> void:
+	if state != State.CHAR_LIST_READY:
+		return
+	var chosen := {}
+	for ch in characters:
+		if int(ch.get("slot", -1)) == slot_index:
+			chosen = ch
+			break
+	if chosen.is_empty():
+		_set_error("Selected character slot %d not found." % slot_index)
+		return
+
+	selected_character = chosen
+	player_stats["name"] = str(chosen.get("name", ""))
+	player_stats["base_level"] = int(chosen.get("base_level", 1))
+	player_stats["job_level"] = int(chosen.get("job_level", 1))
+	player_stats["hp"] = int(chosen.get("hp", 0))
+	player_stats["max_hp"] = int(chosen.get("max_hp", 0))
+	player_stats["sp"] = int(chosen.get("sp", 0))
+	player_stats["max_sp"] = int(chosen.get("max_sp", 0))
+	player_stats["skill_point"] = int(chosen.get("sp_point", 0))
+	player_stats["speed"] = int(chosen.get("speed", 150))
+
+	_set_state(State.SELECTING_CHAR, "Selecting character %s..." % player_stats["name"])
+	transport.send_bytes(RAthenaPackets.encode_ch_select_char(profile, slot_index))
+
+
+func request_move(dst: Vector2i) -> void:
+	if state != State.IN_GAME:
+		return
+	var clamped := Vector2i(clampi(dst.x, 0, 1023), clampi(dst.y, 0, 1023))
+	_send_map_packet(RAthenaPackets.encode_cz_request_move(profile, clamped.x, clamped.y))
+
+
+func request_upgrade_skill(skill_id: int) -> void:
+	if state != State.IN_GAME:
+		return
+	_send_map_packet(RAthenaPackets.encode_cz_upgrade_skilllevel(profile, skill_id))
+
+
+func request_cast_skill(skill_id: int, target_id: int = 0, ground_cell: Vector2i = Vector2i(-1, -1)) -> void:
+	if state != State.IN_GAME:
+		return
+	var skill := get_skill(skill_id)
+	if skill.is_empty():
+		skill_cast_result.emit(false, skill_id, 0, "Skill not found on character.", 0, Vector2i(-1, -1))
+		return
+	var lv := int(skill.get("level", 0))
+	if lv <= 0:
+		skill_cast_result.emit(false, skill_id, 0, "Skill is not learned yet.", 0, Vector2i(-1, -1))
+		return
+
+	var target_type := int(skill.get("target_type", SkillCatalog.TargetType.PASSIVE))
+	if target_type == SkillCatalog.TargetType.PASSIVE:
+		skill_cast_result.emit(false, skill_id, lv, "Passive skills cannot be cast.", 0, Vector2i(-1, -1))
+		return
+
+	if target_type == SkillCatalog.TargetType.GROUND:
+		var cell := ground_cell if ground_cell.x >= 0 and ground_cell.y >= 0 else confirmed_pos
+		_send_map_packet(RAthenaPackets.encode_cz_use_skill_toground(profile, skill_id, lv, cell.x, cell.y))
+		return
+
+	var resolved_target := account_id
+	if target_type == SkillCatalog.TargetType.TARGET and target_id > 0:
+		resolved_target = target_id
+	_send_map_packet(RAthenaPackets.encode_cz_use_skill(profile, skill_id, lv, resolved_target))
+
+
+func assign_skill_to_hotbar(slot_index: int, skill_id: int) -> void:
+	if slot_index < 0 or slot_index >= HOTBAR_SIZE:
+		return
+	hotbar_slots[slot_index] = skill_id
+	hotbar_updated.emit(hotbar_slots.duplicate())
+
+
+func get_skill(skill_id: int) -> Dictionary:
+	for s in skills:
+		if int(s.get("skill_id", 0)) == skill_id:
+			return s
+	return {}
+
+
+func disconnect_session(reason: String = "Disconnected") -> void:
+	_pending_password = ""
+	if transport != null:
+		transport.close("")
+	buffer.clear()
+	_awaiting_resume_pong = false
+	_set_state(State.DISCONNECTED, reason)
+
+
+func reset_session_data() -> void:
+	_pending_password = ""
+	buffer.clear()
+	account_id = 0
+	_login_id1 = 0
+	_login_id2 = 0
+	sex = 0
+	char_servers.clear()
+	selected_char_server = {}
+	characters.clear()
+	selected_character = {}
+	current_map = ""
+	confirmed_pos = Vector2i.ZERO
+	skills.clear()
+	_awaiting_resume_pong = false
+	_keepalive_elapsed = 0.0
+
+
+func _on_transport_connected() -> void:
+	buffer.clear()
+	match state:
+		State.CONNECTING_LOGIN:
+			_set_state(State.AUTHENTICATING_LOGIN, "Authenticating with login server...")
+			var login_pkt := RAthenaPackets.encode_ca_login(profile, _pending_username, _pending_password)
+			_pending_password = "" # Clear password immediately after serializing
+			transport.send_bytes(login_pkt)
+		State.CONNECTING_CHAR:
+			_set_state(State.AWAITING_CHAR_ECHO if profile.expects_char_aid_echo else State.CHAR_LIST_READY, "Entering character server...")
+			transport.send_bytes(RAthenaPackets.encode_ch_enter(profile, account_id, _login_id1, _login_id2, sex))
+		State.CONNECTING_MAP:
+			obfuscation.configure(
+				profile.obfuscation_enabled,
+				profile.obfuscation_keys[0],
+				profile.obfuscation_keys[1],
+				profile.obfuscation_keys[2],
+				profile.obfuscate_first_map_packet
+			)
+			_set_state(State.AWAITING_MAP_ECHO if profile.expects_map_aid_echo else State.LOADING_MAP, "Entering map server...")
+			var char_id := int(selected_character.get("char_id", 0))
+			_send_map_packet(RAthenaPackets.encode_cz_enter(profile, account_id, char_id, _login_id1, Time.get_ticks_msec(), sex))
+
+
+func _on_transport_disconnected(reason: String) -> void:
+	_pending_password = ""
+	if state == State.IN_GAME or state == State.LOADING_MAP:
+		_enter_reconnect_required(reason)
+	elif state != State.DISCONNECTED and state != State.RECONNECT_REQUIRED and state != State.ERROR:
+		_set_error(reason)
+
+
+func _on_transport_error(message: String) -> void:
+	_pending_password = ""
+	if state == State.IN_GAME:
+		_enter_reconnect_required(message)
+	else:
+		_set_error(message)
+
+
+func _on_transport_data(chunk: PackedByteArray) -> void:
+	buffer.push_bytes(chunk)
+
+	while true:
+		if state == State.AWAITING_CHAR_ECHO:
+			var raw_char := buffer.pop_raw_bytes(4)
+			if raw_char["status"] == "need_more":
+				return
+			var echo_r := ByteReader.new(raw_char["data"])
+			var echoed_aid := echo_r.read_u32()
+			if echoed_aid != account_id:
+				_set_error("Character server account echo mismatch.")
+				transport.close("")
+				return
+			_set_state(State.CHAR_LIST_READY, "Loading character list...")
+			continue
+
+		if state == State.AWAITING_MAP_ECHO:
+			var raw_map := buffer.pop_raw_bytes(4)
+			if raw_map["status"] == "need_more":
+				return
+			var map_r := ByteReader.new(raw_map["data"])
+			var map_aid := map_r.read_u32()
+			if map_aid != account_id:
+				_set_error("Map server account echo mismatch.")
+				transport.close("")
+				return
+			_set_state(State.LOADING_MAP, "Loading map spawn state...")
+			continue
+
+		var frame := buffer.pop_next_packet(profile.packet_lengths)
+		var status: String = frame["status"]
+		if status == "need_more":
+			return
+		if status == "error":
+			_set_error(str(frame["error"]))
+			transport.close("")
+			return
+
+		_dispatch_packet(int(frame["packet_id"]), frame["payload"])
+		if state == State.CONNECTING_CHAR or state == State.CONNECTING_MAP or state == State.ERROR or state == State.DISCONNECTED:
+			return
+
+
+func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
+	if profile.is_ignored(opcode):
+		return
+
+	# Login packets
+	if opcode == profile.get_opcode("AC_ACCEPT_LOGIN") or opcode == profile.get_opcode("AC_ACCEPT_LOGIN_LEGACY"):
+		var res := RAthenaPackets.decode_ac_accept_login(profile, pkt)
+		if not res.get("ok", false):
+			_set_error("Malformed AC_ACCEPT_LOGIN packet.")
+			return
+		account_id = int(res["account_id"])
+		_login_id1 = int(res["login_id1"])
+		_login_id2 = int(res["login_id2"])
+		sex = int(res["sex"])
+		char_servers = res["servers"]
+		transport.close("")
+		_set_state(State.CHAR_SERVER_SELECT, "Login accepted. %d character server(s) available." % char_servers.size())
+		char_servers_received.emit(char_servers)
+		if char_servers.size() == 1:
+			connect_to_char_server(0)
+		return
+
+	if opcode == profile.get_opcode("AC_REFUSE_LOGIN") or opcode == profile.get_opcode("AC_REFUSE_LOGIN_LEGACY"):
+		var ref := RAthenaPackets.decode_ac_refuse_login(pkt)
+		var msg := str(ref.get("message", "Login refused."))
+		transport.close("")
+		_set_state(State.ERROR, msg)
+		login_failed.emit(msg)
+		return
+
+	# Character server packets
+	if opcode == profile.get_opcode("HC_ACCEPT_ENTER") or opcode == profile.get_opcode("HC_ACCEPT_ENTER_NEO_LIST"):
+		var cl := RAthenaPackets.decode_hc_accept_enter(profile, pkt)
+		if not cl.get("ok", false):
+			_set_error("Malformed character list packet.")
+			return
+		characters = cl["characters"]
+		_set_state(State.CHAR_LIST_READY, "Received %d character(s)." % characters.size())
+		character_list_received.emit(characters)
+		return
+
+	if opcode == profile.get_opcode("HC_REFUSE_ENTER"):
+		var href := RAthenaPackets.decode_hc_refuse_enter(pkt)
+		transport.close("")
+		_set_error("Character server refused entry (code %d)." % int(href.get("error_code", -1)))
+		return
+
+	if opcode == profile.get_opcode("HC_NOTIFY_ZONESVR") or opcode == profile.get_opcode("HC_NOTIFY_ZONESVR_LEGACY"):
+		var zone := RAthenaPackets.decode_hc_notify_zonesvr(profile, pkt)
+		if not zone.get("ok", false):
+			_set_error("Malformed zone server redirect packet.")
+			return
+		current_map = str(zone["map_name"])
+		var map_host := str(zone["ip"])
+		if map_host == "0.0.0.0":
+			map_host = _login_host
+		var map_port := int(zone["port"])
+		transport.close("")
+		buffer.clear()
+		_set_state(State.CONNECTING_MAP, "Connecting to map server %s:%d (%s)..." % [map_host, map_port, current_map])
+		transport.connect_to_host(map_host, map_port, 10.0)
+		return
+
+	# Map server packets
+	if opcode == profile.get_opcode("ZC_AID"):
+		var za := RAthenaPackets.decode_zc_aid(pkt)
+		if int(za.get("account_id", 0)) != account_id:
+			_set_error("Map server ZC_AID mismatch.")
+			transport.close("")
+		return
+
+	if opcode == profile.get_opcode("ZC_ACCEPT_ENTER") or opcode == profile.get_opcode("ZC_ACCEPT_ENTER_LEGACY"):
+		var enter := RAthenaPackets.decode_zc_accept_enter(profile, pkt)
+		if not enter.get("ok", false):
+			_set_error("Malformed ZC_ACCEPT_ENTER packet.")
+			return
+		confirmed_pos = Vector2i(int(enter["x"]), int(enter["y"]))
+		map_x_size = int(enter["x_size"])
+		map_y_size = int(enter["y_size"])
+		_send_map_packet(RAthenaPackets.encode_cz_notify_actorinit(profile))
+		_set_state(State.IN_GAME, "Entered %s at (%d, %d)" % [current_map, confirmed_pos.x, confirmed_pos.y])
+		map_entered.emit(current_map, confirmed_pos)
+		player_stats_updated.emit(player_stats.duplicate())
+		return
+
+	if opcode == profile.get_opcode("ZC_NOTIFY_TIME"):
+		_awaiting_resume_pong = false
+		_resume_pong_elapsed = 0.0
+		return
+
+	if opcode == profile.get_opcode("SC_NOTIFY_BAN"):
+		var ban := RAthenaPackets.decode_sc_notify_ban(pkt)
+		transport.close("")
+		_set_error("Disconnected by server (code %d)." % int(ban.get("error_code", 0)))
+		return
+
+	if opcode == profile.get_opcode("ZC_NOTIFY_PLAYERMOVE"):
+		var mv := RAthenaPackets.decode_zc_notify_playermove(pkt)
+		if mv.get("ok", false):
+			var src := Vector2i(int(mv["src_x"]), int(mv["src_y"]))
+			var dst := Vector2i(int(mv["dst_x"]), int(mv["dst_y"]))
+			confirmed_pos = dst
+			player_move_confirmed.emit(src, dst, int(mv["move_start_time"]))
+		return
+
+	if opcode == profile.get_opcode("ZC_STOPMOVE"):
+		var sm := RAthenaPackets.decode_zc_stopmove(pkt)
+		if sm.get("ok", false) and (int(sm["account_id"]) == account_id or int(sm["account_id"]) == 0):
+			confirmed_pos = Vector2i(int(sm["x"]), int(sm["y"]))
+			player_position_corrected.emit(confirmed_pos)
+		return
+
+	if opcode == profile.get_opcode("ZC_NPCACK_MAPMOVE"):
+		var mm := RAthenaPackets.decode_zc_npcack_mapmove(pkt)
+		if mm.get("ok", false):
+			current_map = str(mm["map_name"])
+			confirmed_pos = Vector2i(int(mm["x"]), int(mm["y"]))
+			map_entered.emit(current_map, confirmed_pos)
+		return
+
+	if opcode == profile.get_opcode("ZC_PAR_CHANGE") or opcode == profile.get_opcode("ZC_LONGPAR_CHANGE"):
+		var par := RAthenaPackets.decode_zc_par_change(pkt)
+		if par.get("ok", false):
+			_apply_par_change(int(par["var_id"]), int(par["value"]))
+		return
+
+	if opcode == profile.get_opcode("ZC_SKILLINFO_LIST"):
+		var sl := RAthenaPackets.decode_zc_skillinfo_list(pkt)
+		if sl.get("ok", false):
+			_replace_skill_list(sl["skills"])
+		return
+
+	if opcode == profile.get_opcode("ZC_SKILLINFO_UPDATE") or opcode == profile.get_opcode("ZC_ADD_SKILL"):
+		var su := RAthenaPackets.decode_zc_skillinfo_update(pkt)
+		if su.get("ok", false):
+			_update_single_skill(su)
+		return
+
+	if opcode == profile.get_opcode("ZC_ACK_TOUSESKILL"):
+		var fail := RAthenaPackets.decode_zc_ack_touseskill(pkt)
+		skill_cast_result.emit(
+			false,
+			int(fail.get("skill_id", 0)),
+			0,
+			str(fail.get("message", "Skill cast failed.")),
+			0,
+			Vector2i(-1, -1)
+		)
+		return
+
+	if opcode == profile.get_opcode("ZC_USE_SKILL") or opcode == profile.get_opcode("ZC_USE_SKILL_LEGACY"):
+		var us := RAthenaPackets.decode_zc_use_skill(profile, pkt)
+		if int(us.get("src_id", 0)) == account_id or int(us.get("src_id", 0)) == 0:
+			var sid := int(us["skill_id"])
+			var meta := SkillCatalog.get_metadata(sid)
+			var ok := bool(us.get("result", true))
+			var msg := "Cast %s Lv.%d!" % [meta["name"], int(us["level"])] if ok else "%s cast failed." % meta["name"]
+			skill_cast_result.emit(ok, sid, int(us["level"]), msg, int(us["target_id"]), Vector2i(-1, -1))
+		return
+
+	if opcode == profile.get_opcode("ZC_NOTIFY_SKILL") or opcode == profile.get_opcode("ZC_NOTIFY_SKILL2"):
+		var ns := RAthenaPackets.decode_zc_notify_skill(pkt)
+		if int(ns.get("src_id", 0)) == account_id:
+			var sid := int(ns["skill_id"])
+			var meta := SkillCatalog.get_metadata(sid)
+			var dmg := int(ns["damage"])
+			var msg := "Cast %s Lv.%d (%d dmg)" % [meta["name"], int(ns["level"]), dmg]
+			skill_cast_result.emit(true, sid, int(ns["level"]), msg, int(ns["target_id"]), Vector2i(-1, -1))
+		return
+
+	if opcode == profile.get_opcode("ZC_NOTIFY_GROUNDSKILL"):
+		var gs := RAthenaPackets.decode_zc_notify_groundskill(pkt)
+		if int(gs.get("src_id", 0)) == account_id:
+			var sid := int(gs["skill_id"])
+			var meta := SkillCatalog.get_metadata(sid)
+			var cell := Vector2i(int(gs["x"]), int(gs["y"]))
+			var msg := "Cast %s Lv.%d at (%d, %d)" % [meta["name"], int(gs["level"]), cell.x, cell.y]
+			skill_cast_result.emit(true, sid, int(gs["level"]), msg, 0, cell)
+		return
+
+
+func _send_map_packet(raw_pkt: PackedByteArray) -> void:
+	if transport == null:
+		return
+	var framed := obfuscation.transform_packet(raw_pkt)
+	transport.send_bytes(framed)
+
+
+func _apply_par_change(var_id: int, value: int) -> void:
+	var changed_skills := false
+	match var_id:
+		RAthenaPackets.SP_SPEED:
+			player_stats["speed"] = value
+		RAthenaPackets.SP_HP:
+			player_stats["hp"] = value
+		RAthenaPackets.SP_MAXHP:
+			player_stats["max_hp"] = value
+		RAthenaPackets.SP_SP:
+			player_stats["sp"] = value
+		RAthenaPackets.SP_MAXSP:
+			player_stats["max_sp"] = value
+		RAthenaPackets.SP_BASELEVEL:
+			player_stats["base_level"] = value
+		RAthenaPackets.SP_JOBLEVEL:
+			player_stats["job_level"] = value
+		RAthenaPackets.SP_SKILLPOINT:
+			player_stats["skill_point"] = value
+			changed_skills = true
+	player_stats_updated.emit(player_stats.duplicate())
+	if changed_skills:
+		skills_updated.emit(skills.duplicate(true), int(player_stats.get("skill_point", 0)))
+
+
+func _replace_skill_list(raw_skills: Array) -> void:
+	skills.clear()
+	for entry in raw_skills:
+		skills.append(_enrich_skill_entry(entry))
+	skills_updated.emit(skills.duplicate(true), int(player_stats.get("skill_point", 0)))
+
+
+func _update_single_skill(update: Dictionary) -> void:
+	var sid := int(update["skill_id"])
+	var found := false
+	for i in range(skills.size()):
+		if int(skills[i]["skill_id"]) == sid:
+			skills[i]["level"] = int(update["level"])
+			skills[i]["sp"] = int(update["sp"])
+			skills[i]["range"] = int(update["range"])
+			skills[i]["upgradable"] = bool(update["upgradable"])
+			found = true
+			break
+	if not found:
+		skills.append(_enrich_skill_entry({
+			"skill_id": sid,
+			"inf": int(update.get("inf", 0)),
+			"level": int(update["level"]),
+			"sp": int(update["sp"]),
+			"range": int(update["range"]),
+			"name": "",
+			"upgradable": bool(update["upgradable"]),
+		}))
+	else:
+		for i in range(skills.size()):
+			if int(skills[i]["skill_id"]) == sid and bool(update.get("has_inf", false)):
+				skills[i]["inf"] = int(update["inf"])
+				var meta := SkillCatalog.get_metadata(sid, "", int(update["inf"]))
+				skills[i]["target_type"] = int(meta["target"])
+				break
+	skills_updated.emit(skills.duplicate(true), int(player_stats.get("skill_point", 0)))
+
+
+func _enrich_skill_entry(raw: Dictionary) -> Dictionary:
+	var sid := int(raw.get("skill_id", 0))
+	var server_name := str(raw.get("name", ""))
+	var inf := int(raw.get("inf", 0))
+	var meta := SkillCatalog.get_metadata(sid, server_name, inf)
+	return {
+		"skill_id": sid,
+		"inf": inf,
+		"level": int(raw.get("level", 0)),
+		"sp": int(raw.get("sp", 0)),
+		"range": int(raw.get("range", 1)),
+		"name": str(meta["name"]),
+		"short": str(meta["short"]),
+		"desc": str(meta["desc"]),
+		"target_type": int(meta["target"]),
+		"upgradable": bool(raw.get("upgradable", false)),
+	}
+
+
+func _set_state(new_state: int, text: String) -> void:
+	state = new_state
+	status_text = text
+	state_changed.emit(state, status_text)
+
+
+func _set_error(msg: String) -> void:
+	_set_state(State.ERROR, msg)
+	session_error.emit(msg)
+
+
+func _enter_reconnect_required(reason: String) -> void:
+	if transport != null:
+		transport.close("")
+	_set_state(State.RECONNECT_REQUIRED, reason)
+	reconnect_prompted.emit(reason)

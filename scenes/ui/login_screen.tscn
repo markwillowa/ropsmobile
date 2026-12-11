@@ -1,0 +1,122 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/login_screen.gd" id="1_login"]
+
+[node name="LoginScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_login")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.10, 0.14, 0.20, 0.92)
+
+[node name="CenterContainer" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="PanelContainer" parent="CenterContainer"]
+custom_minimum_size = Vector2(540, 0)
+layout_mode = 2
+
+[node name="Margin" type="MarginContainer" parent="CenterContainer/Panel"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 20
+
+[node name="VBox" type="VBoxContainer" parent="CenterContainer/Panel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TitleLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "ROPS Mobile — Private Test Login"
+horizontal_alignment = 1
+
+[node name="ProfileInfoLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Target: UNPINNED | PACKETVER: 0"
+autowrap_mode = 3
+
+[node name="WarningLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox"]
+modulate = Color(1, 0.85, 0.45, 1)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Private LAN/test credentials only. Raw TCP is for private dev testing; TLS is required before public release."
+autowrap_mode = 3
+
+[node name="FormGrid" type="GridContainer" parent="CenterContainer/Panel/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 8
+columns = 2
+
+[node name="HostLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/FormGrid"]
+layout_mode = 2
+text = "Server Host"
+
+[node name="HostInput" type="LineEdit" parent="CenterContainer/Panel/Margin/VBox/FormGrid"]
+custom_minimum_size = Vector2(320, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "127.0.0.1"
+placeholder_text = "e.g. 192.168.1.50"
+
+[node name="PortLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/FormGrid"]
+layout_mode = 2
+text = "Login Port"
+
+[node name="PortInput" type="LineEdit" parent="CenterContainer/Panel/Margin/VBox/FormGrid"]
+custom_minimum_size = Vector2(320, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "6900"
+
+[node name="UserLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/FormGrid"]
+layout_mode = 2
+text = "Username"
+
+[node name="UserInput" type="LineEdit" parent="CenterContainer/Panel/Margin/VBox/FormGrid"]
+custom_minimum_size = Vector2(320, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "Test account ID"
+
+[node name="PassLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/FormGrid"]
+layout_mode = 2
+text = "Password"
+
+[node name="PassInput" type="LineEdit" parent="CenterContainer/Panel/Margin/VBox/FormGrid"]
+custom_minimum_size = Vector2(320, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "Test password"
+secret = true
+
+[node name="StatusLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Ready to connect."
+autowrap_mode = 3
+
+[node name="ConnectButton" type="Button" parent="CenterContainer/Panel/Margin/VBox"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+text = "Connect to rAthena"

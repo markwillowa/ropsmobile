@@ -1,0 +1,64 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/game_world.gd" id="1_world"]
+[ext_resource type="Script" path="res://scripts/world/camera_rig.gd" id="2_cam"]
+[ext_resource type="Script" path="res://scripts/world/sprite_actor.gd" id="3_actor"]
+
+[sub_resource type="Environment" id="Environment_ro"]
+background_mode = 1
+background_color = Color(0.48, 0.67, 0.86, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.86, 0.84, 0.78, 1)
+ambient_light_energy = 0.85
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
+size = Vector2(512, 512)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ground"]
+size = Vector3(512, 0.2, 512)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_marker"]
+shading_mode = 0
+albedo_color = Color(0.95, 0.82, 0.25, 0.9)
+
+[sub_resource type="TorusMesh" id="TorusMesh_marker"]
+material = SubResource("StandardMaterial3D_marker")
+inner_radius = 0.34
+outer_radius = 0.46
+
+[node name="GameWorld" type="Node3D"]
+script = ExtResource("1_world")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_ro")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, -0.353553, 0.353553, 0, 0.707107, 0.707107, -0.5, -0.612372, 0.612372, 0, 20, 0)
+light_color = Color(1, 0.96, 0.88, 1)
+light_energy = 1.15
+shadow_enabled = true
+
+[node name="GroundBody" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 256, 0, -256)
+
+[node name="GroundMesh" type="MeshInstance3D" parent="GroundBody"]
+mesh = SubResource("PlaneMesh_ground")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="GroundBody"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 0)
+shape = SubResource("BoxShape3D_ground")
+
+[node name="PropsRoot" type="Node3D" parent="."]
+
+[node name="TargetMarker" type="MeshInstance3D" parent="."]
+mesh = SubResource("TorusMesh_marker")
+
+[node name="PlayerActor" type="Node3D" parent="."]
+script = ExtResource("3_actor")
+
+[node name="CameraRig" type="Node3D" parent="."]
+script = ExtResource("2_cam")
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+fov = 42.0
+far = 220.0

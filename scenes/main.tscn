@@ -1,0 +1,26 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/world/game_world.tscn" id="2_world"]
+[ext_resource type="PackedScene" path="res://scenes/ui/login_screen.tscn" id="3_login"]
+[ext_resource type="PackedScene" path="res://scenes/ui/char_select_screen.tscn" id="4_char"]
+[ext_resource type="PackedScene" path="res://scenes/ui/game_hud.tscn" id="5_hud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/skills_panel.tscn" id="6_skills"]
+
+[node name="Main" type="Node"]
+script = ExtResource("1_main")
+
+[node name="GameWorld" parent="." instance=ExtResource("2_world")]
+
+[node name="UILayer" type="CanvasLayer" parent="."]
+
+[node name="LoginScreen" parent="UILayer" instance=ExtResource("3_login")]
+
+[node name="CharSelectScreen" parent="UILayer" instance=ExtResource("4_char")]
+visible = false
+
+[node name="GameHUD" parent="UILayer" instance=ExtResource("5_hud")]
+visible = false
+
+[node name="SkillsPanel" parent="UILayer" instance=ExtResource("6_skills")]
+visible = false

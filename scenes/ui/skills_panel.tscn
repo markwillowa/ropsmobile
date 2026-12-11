@@ -1,0 +1,133 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/skills_panel.gd" id="1_skills"]
+
+[node name="SkillsPanel" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+script = ExtResource("1_skills")
+
+[node name="Dimmer" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+color = Color(0.05, 0.07, 0.11, 0.65)
+
+[node name="CenterContainer" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="PanelContainer" parent="CenterContainer"]
+custom_minimum_size = Vector2(860, 480)
+layout_mode = 2
+mouse_filter = 0
+
+[node name="Margin" type="MarginContainer" parent="CenterContainer/Panel"]
+layout_mode = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 14
+
+[node name="VBox" type="VBoxContainer" parent="CenterContainer/Panel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Header" type="HBoxContainer" parent="CenterContainer/Panel/Margin/VBox"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="CenterContainer/Panel/Margin/VBox/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 20
+text = "Skills"
+
+[node name="PointsLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Header"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "Skill Points: 0"
+
+[node name="CloseButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/Header"]
+custom_minimum_size = Vector2(96, 42)
+layout_mode = 2
+text = "Close"
+
+[node name="Body" type="HBoxContainer" parent="CenterContainer/Panel/Margin/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 16
+
+[node name="ListScroll" type="ScrollContainer" parent="CenterContainer/Panel/Margin/VBox/Body"]
+custom_minimum_size = Vector2(360, 0)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="SkillList" type="VBoxContainer" parent="CenterContainer/Panel/Margin/VBox/Body/ListScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="Inspector" type="VBoxContainer" parent="CenterContainer/Panel/Margin/VBox/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="TitleLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Select a skill"
+
+[node name="MetaLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = ""
+autowrap_mode = 3
+
+[node name="DescLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+layout_mode = 2
+size_flags_vertical = 3
+text = ""
+autowrap_mode = 3
+
+[node name="ActionRow" type="HBoxContainer" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="LevelUpButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector/ActionRow"]
+custom_minimum_size = Vector2(120, 46)
+layout_mode = 2
+text = "Level Up (+1)"
+
+[node name="AssignButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector/ActionRow"]
+custom_minimum_size = Vector2(150, 46)
+layout_mode = 2
+text = "Assign to Hotbar"
+
+[node name="CastButton" type="Button" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector/ActionRow"]
+custom_minimum_size = Vector2(110, 46)
+layout_mode = 2
+text = "Cast Skill"
+
+[node name="SlotPickerRow" type="HBoxContainer" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="FeedbackLabel" type="Label" parent="CenterContainer/Panel/Margin/VBox/Body/Inspector"]
+modulate = Color(0.75, 0.92, 1, 1)
+layout_mode = 2
+text = ""
+autowrap_mode = 3

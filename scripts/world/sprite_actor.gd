@@ -1,0 +1,223 @@
+class_name SpriteActor
+extends Node3D
+## 2D billboarded character sprite inside the 3D RO world.
+## Reconciles walk interpolation with authoritative server confirmations and stop-move corrections.
+
+enum AnimState {
+	IDLE,
+	WALK,
+	CAST,
+}
+
+var current_cell := Vector2i.ZERO
+var _move_start_world := Vector3.ZERO
+var _move_target_world := Vector3.ZERO
+var _move_progress: float = 1.0
+var _move_duration: float = 0.15
+var _anim_state: int = AnimState.IDLE
+var _anim_timer: float = 0.0
+var _cast_flash_timer: float = 0.0
+var _facing_left: bool = false
+
+var _sprite: Sprite3D
+var _shadow: MeshInstance3D
+var _cast_ring: MeshInstance3D
+var _name_label: Label3D
+
+
+func _ready() -> void:
+	_build_visuals()
+
+
+func _build_visuals() -> void:
+	_shadow = MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.36
+	disc.bottom_radius = 0.36
+	disc.height = 0.02
+	_shadow.mesh = disc
+	var shadow_mat := StandardMaterial3D.new()
+	shadow_mat.albedo_color = Color(0.04, 0.05, 0.08, 0.55)
+	shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shadow.material_override = shadow_mat
+	_shadow.position = Vector3(0.0, 0.015, 0.0)
+	add_child(_shadow)
+
+	_cast_ring = MeshInstance3D.new()
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.45
+	ring_mesh.outer_radius = 0.58
+	_cast_ring.mesh = ring_mesh
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(0.35, 0.78, 1.0, 0.85)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(0.35, 0.78, 1.0)
+	ring_mat.emission_energy_multiplier = 1.8
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_cast_ring.material_override = ring_mat
+	_cast_ring.position = Vector3(0.0, 0.04, 0.0)
+	_cast_ring.visible = false
+	add_child(_cast_ring)
+
+	_sprite = Sprite3D.new()
+	_sprite.texture = _generate_placeholder_sheet()
+	_sprite.hframes = 4
+	_sprite.vframes = 3
+	_sprite.frame = 0
+	_sprite.pixel_size = 0.036
+	_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	_sprite.position = Vector3(0.0, 0.88, 0.0)
+	add_child(_sprite)
+
+	_name_label = Label3D.new()
+	_name_label.text = "Adventurer"
+	_name_label.font_size = 26
+	_name_label.outline_size = 6
+	_name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_name_label.position = Vector3(0.0, 1.95, 0.0)
+	add_child(_name_label)
+
+
+func set_actor_name(actor_name: String) -> void:
+	if _name_label != null:
+		_name_label.text = actor_name if not actor_name.is_empty() else "Adventurer"
+
+
+func snap_to_cell(cell: Vector2i) -> void:
+	current_cell = cell
+	var world_pos := GridCoords.grid_to_world(cell.x, cell.y, 0.0)
+	global_position = world_pos
+	_move_start_world = world_pos
+	_move_target_world = world_pos
+	_move_progress = 1.0
+	if _cast_flash_timer <= 0.0:
+		_anim_state = AnimState.IDLE
+
+
+func walk_from_to(src: Vector2i, dst: Vector2i, speed_ms_per_cell: int = 150) -> void:
+	current_cell = dst
+	_move_start_world = global_position
+	_move_target_world = GridCoords.grid_to_world(dst.x, dst.y, 0.0)
+	var cells := maxi(GridCoords.chebyshev_distance(src, dst), 1)
+	_move_duration = maxf((float(cells) * float(maxi(speed_ms_per_cell, 50))) / 1000.0, 0.12)
+	_move_progress = 0.0
+	if absf(_move_target_world.x - _move_start_world.x) > 0.02:
+		_facing_left = _move_target_world.x < _move_start_world.x
+	_anim_state = AnimState.WALK
+
+
+func trigger_cast_effect(success: bool) -> void:
+	_cast_flash_timer = 0.55
+	_anim_state = AnimState.CAST
+	if _cast_ring != null:
+		_cast_ring.visible = success
+
+
+func _process(delta: float) -> void:
+	if _move_progress < 1.0:
+		_move_progress = minf(_move_progress + delta / _move_duration, 1.0)
+		global_position = _move_start_world.lerp(_move_target_world, _move_progress)
+		if _move_progress >= 1.0 and _cast_flash_timer <= 0.0:
+			_anim_state = AnimState.IDLE
+
+	if _cast_flash_timer > 0.0:
+		_cast_flash_timer -= delta
+		if _cast_ring != null:
+			_cast_ring.rotate_y(delta * 4.5)
+		if _cast_flash_timer <= 0.0:
+			if _cast_ring != null:
+				_cast_ring.visible = false
+			_anim_state = AnimState.WALK if _move_progress < 1.0 else AnimState.IDLE
+
+	_update_sprite_frame(delta)
+
+
+func _update_sprite_frame(delta: float) -> void:
+	if _sprite == null:
+		return
+	_anim_timer += delta
+	_sprite.flip_h = _facing_left
+	var row := 0
+	var fps := 4.0
+	match _anim_state:
+		AnimState.IDLE:
+			row = 0
+			fps = 2.5
+		AnimState.WALK:
+			row = 1
+			fps = 8.0
+		AnimState.CAST:
+			row = 2
+			fps = 7.0
+	var col := int(floor(_anim_timer * fps)) % 4
+	_sprite.frame = row * 4 + col
+
+
+## Generates a crisp 4x3 frame sprite sheet (48x48 per cell) at runtime so
+## no external binary asset is required for the playable baseline.
+static func _generate_placeholder_sheet() -> ImageTexture:
+	var fw := 32
+	var fh := 44
+	var img := Image.create(fw * 4, fh * 3, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+
+	var outline := Color(0.11, 0.12, 0.16, 1.0)
+	var skin := Color(0.96, 0.80, 0.67, 1.0)
+	var hair := Color(0.32, 0.20, 0.14, 1.0)
+	var tunic := Color(0.24, 0.45, 0.78, 1.0)
+	var cape := Color(0.76, 0.24, 0.24, 1.0)
+	var boots := Color(0.28, 0.20, 0.15, 1.0)
+
+	for row in range(3):
+		for col in range(4):
+			var ox := col * fw
+			var oy := row * fh
+			var bob := 0
+			var leg_l := 0
+			var leg_r := 0
+			var arm_raise := 0
+			if row == 0:
+				bob = 1 if (col % 2 == 1) else 0
+			elif row == 1:
+				bob = -1 if (col % 2 == 1) else 0
+				leg_l = -2 if col == 1 else (2 if col == 3 else 0)
+				leg_r = 2 if col == 1 else (-2 if col == 3 else 0)
+			elif row == 2:
+				bob = -1
+				arm_raise = 5 if (col % 2 == 1) else 3
+
+			# Cape behind torso
+			_fill_rect(img, ox + 10, oy + 19 + bob, 12, 13, cape)
+			# Head
+			_fill_rect(img, ox + 10, oy + 6 + bob, 12, 12, outline)
+			_fill_rect(img, ox + 11, oy + 7 + bob, 10, 10, skin)
+			_fill_rect(img, ox + 10, oy + 5 + bob, 12, 5, hair)
+			# Eyes
+			_set_px(img, ox + 13, oy + 12 + bob, outline)
+			_set_px(img, ox + 18, oy + 12 + bob, outline)
+			# Torso
+			_fill_rect(img, ox + 10, oy + 18 + bob, 12, 12, outline)
+			_fill_rect(img, ox + 11, oy + 19 + bob, 10, 10, tunic)
+			# Arms
+			_fill_rect(img, ox + 7, oy + 19 + bob - arm_raise, 3, 7, skin)
+			_fill_rect(img, ox + 22, oy + 19 + bob - arm_raise, 3, 7, skin)
+			# Legs
+			_fill_rect(img, ox + 11, oy + 30 + bob + leg_l, 4, 8, boots)
+			_fill_rect(img, ox + 17, oy + 30 + bob + leg_r, 4, 8, boots)
+
+	return ImageTexture.create_from_image(img)
+
+
+static func _fill_rect(img: Image, x: int, y: int, w: int, h: int, c: Color) -> void:
+	for py in range(y, y + h):
+		for px in range(x, x + w):
+			_set_px(img, px, py, c)
+
+
+static func _set_px(img: Image, x: int, y: int, c: Color) -> void:
+	if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+		img.set_pixel(x, y, c)

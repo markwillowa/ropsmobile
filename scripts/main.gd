@@ -1,0 +1,171 @@
+class_name Main
+extends Node
+## Root scene coordinator connecting GameSession, 3D GameWorld, and touch UI screens.
+
+const LOCAL_CONFIG_PATH := "res://config/local_server.cfg"
+
+var session: GameSession
+var _pending_ground_skill_id: int = 0
+
+@onready var game_world: GameWorld = $GameWorld
+@onready var login_screen: LoginScreen = $UILayer/LoginScreen
+@onready var char_select_screen: CharSelectScreen = $UILayer/CharSelectScreen
+@onready var game_hud: GameHUD = $UILayer/GameHUD
+@onready var skills_panel: SkillsPanel = $UILayer/SkillsPanel
+
+
+func _ready() -> void:
+	var cfg_res := ProtocolProfile.load_with_config_file(LOCAL_CONFIG_PATH)
+	var profile: ProtocolProfile = cfg_res["profile"]
+	var endpoint: Dictionary = cfg_res["endpoint"]
+
+	session = GameSession.new(profile, TcpTransport.new())
+	session.name = "GameSession"
+	add_child(session)
+
+	game_world.bind_session(session)
+	game_hud.bind_session(session)
+
+	_connect_signals()
+
+	login_screen.set_defaults(str(endpoint.get("host", "127.0.0.1")), int(endpoint.get("login_port", 6900)), profile)
+	_show_only_screen("login")
+
+
+func _connect_signals() -> void:
+	login_screen.login_requested.connect(_on_login_requested)
+	char_select_screen.character_selected.connect(_on_character_selected)
+	char_select_screen.back_requested.connect(_on_back_to_login)
+
+	game_hud.skills_pressed.connect(_on_open_skills)
+	game_hud.disconnect_pressed.connect(_on_back_to_login)
+	game_hud.reconnect_pressed.connect(_on_back_to_login)
+	game_hud.hotbar_skill_triggered.connect(_on_trigger_skill_cast)
+	game_hud.ground_target_cancelled.connect(func():
+		_pending_ground_skill_id = 0
+		game_world.set_ground_target_mode(false)
+	)
+
+	game_world.ground_skill_cell_tapped.connect(_on_ground_skill_cell_tapped)
+
+	skills_panel.assign_slot_requested.connect(func(slot_idx: int, skill_id: int):
+		session.assign_skill_to_hotbar(slot_idx, skill_id)
+	)
+	skills_panel.upgrade_skill_requested.connect(func(skill_id: int):
+		session.request_upgrade_skill(skill_id)
+	)
+	skills_panel.cast_skill_requested.connect(_on_trigger_skill_cast)
+
+	session.state_changed.connect(_on_session_state_changed)
+	session.login_failed.connect(_on_login_failed)
+	session.session_error.connect(_on_session_error)
+	session.character_list_received.connect(_on_character_list_received)
+	session.map_entered.connect(_on_map_entered)
+	session.skills_updated.connect(_on_skills_updated)
+	session.skill_cast_result.connect(_on_skill_cast_result)
+	session.reconnect_prompted.connect(_on_reconnect_prompted)
+
+
+func _on_login_requested(host: String, port: int, username: String, password: String) -> void:
+	login_screen.set_busy(true)
+	session.begin_login(host, port, username, password)
+
+
+func _on_character_selected(slot: int) -> void:
+	session.select_character(slot)
+
+
+func _on_back_to_login() -> void:
+	_pending_ground_skill_id = 0
+	game_world.set_ground_target_mode(false)
+	game_hud.hide_ground_target_prompt()
+	skills_panel.visible = false
+	session.disconnect_session("Disconnected.")
+	login_screen.set_busy(false)
+	login_screen.set_status("Ready to connect.", false)
+	_show_only_screen("login")
+
+
+func _on_open_skills() -> void:
+	skills_panel.set_skills_data(session.skills, int(session.player_stats.get("skill_point", 0)))
+	skills_panel.visible = true
+
+
+func _on_trigger_skill_cast(skill_id: int) -> void:
+	var sk := session.get_skill(skill_id)
+	if sk.is_empty():
+		game_hud.show_toast("Skill not learned on character.", true)
+		return
+	var target_type := int(sk.get("target_type", SkillCatalog.TargetType.PASSIVE))
+	if target_type == SkillCatalog.TargetType.GROUND:
+		skills_panel.visible = false
+		_pending_ground_skill_id = skill_id
+		game_world.set_ground_target_mode(true)
+		game_hud.show_ground_target_prompt(str(sk["name"]))
+		return
+	skills_panel.visible = false
+	session.request_cast_skill(skill_id)
+
+
+func _on_ground_skill_cell_tapped(cell: Vector2i) -> void:
+	game_hud.hide_ground_target_prompt()
+	if _pending_ground_skill_id <= 0:
+		return
+	var sid := _pending_ground_skill_id
+	_pending_ground_skill_id = 0
+	session.request_cast_skill(sid, 0, cell)
+
+
+func _on_session_state_changed(new_state: int, status_text: String) -> void:
+	if login_screen.visible:
+		login_screen.set_status(status_text, new_state == GameSession.State.ERROR)
+	if new_state == GameSession.State.DISCONNECTED or new_state == GameSession.State.ERROR:
+		login_screen.set_busy(false)
+
+
+func _on_login_failed(message: String) -> void:
+	login_screen.set_busy(false)
+	login_screen.set_status(message, true)
+	_show_only_screen("login")
+
+
+func _on_session_error(message: String) -> void:
+	login_screen.set_busy(false)
+	if game_hud.visible:
+		game_hud.show_toast(message, true)
+	else:
+		login_screen.set_status(message, true)
+		_show_only_screen("login")
+
+
+func _on_character_list_received(characters: Array) -> void:
+	char_select_screen.set_characters(characters)
+	_show_only_screen("char_select")
+
+
+func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
+	_show_only_screen("in_game")
+	game_hud.update_map_coords(map_name, grid_pos)
+	game_hud.show_toast("Entered %s (%d, %d)" % [map_name, grid_pos.x, grid_pos.y], false)
+
+
+func _on_skills_updated(skills: Array, skill_points: int) -> void:
+	skills_panel.set_skills_data(skills, skill_points)
+
+
+func _on_skill_cast_result(ok: bool, _skill_id: int, _level: int, message: String, _target_id: int, _ground_pos: Vector2i) -> void:
+	game_hud.show_toast(message, not ok)
+
+
+func _on_reconnect_prompted(reason: String) -> void:
+	skills_panel.visible = false
+	game_hud.hide_ground_target_prompt()
+	game_hud.show_reconnect_prompt(reason)
+
+
+func _show_only_screen(mode: String) -> void:
+	login_screen.visible = (mode == "login")
+	char_select_screen.visible = (mode == "char_select")
+	game_hud.visible = (mode == "in_game")
+	if mode != "in_game":
+		skills_panel.visible = false

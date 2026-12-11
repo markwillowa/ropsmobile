@@ -1,0 +1,551 @@
+extends SceneTree
+## Headless GDScript test suite for ROPS Mobile.
+## Run with: godot --headless --path . --script res://tests/run_tests.gd
+
+var _failures: Array[String] = []
+var _passed: int = 0
+
+
+func _init() -> void:
+	print("Running ROPS Mobile automated tests...")
+	_test_grid_coords()
+	_test_packet_buffer_framing()
+	_test_packet_obfuscation()
+	_test_packet_codecs()
+	_test_session_full_flow_and_reconciliation()
+	_test_session_20211103_pinned_flow()
+	_test_session_refused_login_and_resume_drop()
+
+	print("----------------------------------------")
+	print("Tests passed: %d | Failed: %d" % [_passed, _failures.size()])
+	for f in _failures:
+		push_error("FAIL: " + f)
+		print("FAIL: " + f)
+	quit(1 if not _failures.is_empty() else 0)
+
+
+func _assert(cond: bool, msg: String) -> void:
+	if cond:
+		_passed += 1
+	else:
+		_failures.append(msg)
+
+
+func _assert_eq(a, b, msg: String) -> void:
+	if a == b:
+		_passed += 1
+	else:
+		_failures.append("%s (expected=%s, got=%s)" % [msg, str(b), str(a)])
+
+
+func _test_grid_coords() -> void:
+	var c1 := Vector2i(156, 191)
+	var w1 := GridCoords.grid_to_world(c1.x, c1.y)
+	var back := GridCoords.world_to_grid(w1)
+	_assert_eq(back, c1, "GridCoords world round-trip (156, 191)")
+
+	var c2 := Vector2i(0, 0)
+	_assert_eq(GridCoords.world_to_grid(GridCoords.grid_to_world(c2.x, c2.y)), c2, "GridCoords world round-trip (0, 0)")
+
+	for sample in [[0, 0, 0], [156, 191, 4], [1023, 1023, 7]]:
+		var encoded := GridCoords.encode_pos_dir(sample[0], sample[1], sample[2])
+		_assert_eq(encoded.size(), 3, "PosDir must be 3 bytes")
+		var decoded := GridCoords.decode_pos_dir(encoded)
+		_assert(decoded["ok"], "PosDir decode ok")
+		_assert_eq(decoded["x"], sample[0], "PosDir x round-trip")
+		_assert_eq(decoded["y"], sample[1], "PosDir y round-trip")
+		_assert_eq(decoded["dir"], sample[2], "PosDir dir round-trip")
+
+	var mv_bytes := GridCoords.encode_move_data(150, 180, 162, 195, 3, 9)
+	_assert_eq(mv_bytes.size(), 6, "MoveData must be 6 bytes")
+	var mv := GridCoords.decode_move_data(mv_bytes)
+	_assert(mv["ok"], "MoveData decode ok")
+	_assert_eq(mv["x0"], 150, "MoveData x0")
+	_assert_eq(mv["y0"], 180, "MoveData y0")
+	_assert_eq(mv["x1"], 162, "MoveData x1")
+	_assert_eq(mv["y1"], 195, "MoveData y1")
+	_assert_eq(mv["sx0"], 3, "MoveData sx0")
+	_assert_eq(mv["sy0"], 9, "MoveData sy0")
+
+
+func _test_packet_buffer_framing() -> void:
+	var buf := PacketBuffer.new()
+	var lengths := {
+		0x0088: 10,   # fixed
+		0x010F: -1,   # variable
+	}
+
+	# Build a fixed 10-byte packet + variable 12-byte packet combined
+	var w := ByteWriter.new()
+	w.write_u16(0x0088)
+	w.write_u32(2000001)
+	w.write_u16(155)
+	w.write_u16(190)
+
+	w.write_u16(0x010F)
+	w.write_u16(12)
+	w.write_bytes(PackedByteArray([1, 2, 3, 4, 5, 6, 7, 8]))
+	var combined := w.to_bytes()
+
+	# Feed 1 byte at a time (fragmented TCP reads)
+	var popped := []
+	for i in range(combined.size()):
+		buf.push_bytes(combined.slice(i, i + 1))
+		while true:
+			var f := buf.pop_next_packet(lengths)
+			if f["status"] == "need_more":
+				break
+			_assert_eq(f["status"], "ok", "Fragmented pop status ok")
+			popped.append(f)
+
+	_assert_eq(popped.size(), 2, "Combined fragmented packets parsed count")
+	_assert_eq(popped[0]["packet_id"], 0x0088, "First packet ID")
+	_assert_eq(popped[0]["payload"].size(), 10, "First packet len")
+	_assert_eq(popped[1]["packet_id"], 0x010F, "Second packet ID")
+	_assert_eq(popped[1]["payload"].size(), 12, "Second packet len")
+	_assert_eq(buf.available_bytes(), 0, "Buffer empty after parsing both")
+
+	# Invalid variable length (< 4) must error instead of corrupting
+	buf.clear()
+	var bad_var := ByteWriter.new()
+	bad_var.write_u16(0x010F)
+	bad_var.write_u16(2)
+	buf.push_bytes(bad_var.to_bytes())
+	var bad_res := buf.pop_next_packet(lengths)
+	_assert_eq(bad_res["status"], "error", "Invalid var length returns error")
+
+	# Unknown packet ID must error cleanly
+	buf.clear()
+	buf.push_bytes(PackedByteArray([0xFE, 0xCA, 0x00, 0x00]))
+	var unk_res := buf.pop_next_packet(lengths)
+	_assert_eq(unk_res["status"], "error", "Unknown packet ID returns error")
+
+
+func _test_packet_obfuscation() -> void:
+	var obf := PacketObfuscation.new()
+	obf.configure(false, 0x11111111, 0x22222222, 0x33333333, true)
+	_assert_eq(obf.transform_outgoing_id(0x0436), 0x0436, "Disabled obfuscation keeps raw opcode")
+
+	# High-bit keys verify exact unsigned 32-bit LCG math without 64-bit signed overflow
+	obf.configure(true, 0x81234567, 0xF1234567, 0x9ABCDEF0, false)
+	_assert_eq(obf.transform_outgoing_id(0x0436), 0x0436, "First packet exempt when obfuscate_first_packet=false")
+	var obf_move := obf.transform_outgoing_id(0x035F)
+	_assert(obf_move != 0x035F, "Subsequent packet ID obfuscated")
+
+	# Verify deterministic repeatability on reset
+	obf.reset()
+	_assert_eq(obf.transform_outgoing_id(0x0436), 0x0436, "Reset preserves exempt first packet")
+	_assert_eq(obf.transform_outgoing_id(0x035F), obf_move, "Reset produces identical obfuscated opcode")
+
+
+func _test_packet_codecs() -> void:
+	var prof := ProtocolProfile.create_unverified_reference_20180620()
+	var login_pkt := RAthenaPackets.encode_ca_login(prof, "test_user", "test_pass_fixture")
+	_assert_eq(login_pkt.size(), 55, "CA_LOGIN must be 55 bytes")
+	_assert_eq(login_pkt[0] | (login_pkt[1] << 8), 0x0064, "CA_LOGIN opcode 0x0064")
+
+	var move_pkt := RAthenaPackets.encode_cz_request_move(prof, 158, 193)
+	_assert_eq(move_pkt.size(), 5, "CZ_REQUEST_MOVE must be 5 bytes")
+	var decoded_move_pos := GridCoords.decode_pos_dir(move_pkt, 2)
+	_assert_eq(decoded_move_pos["x"], 158, "CZ_REQUEST_MOVE x")
+	_assert_eq(decoded_move_pos["y"], 193, "CZ_REQUEST_MOVE y")
+
+	var cz_2021 := RAthenaPackets.encode_cz_enter(ProtocolProfile.create_rathena_20211103_pinned(), 2000001, 150001, 111, 500, 1)
+	_assert_eq(cz_2021.size(), 23, "CZ_ENTER 20211103 must be 23 bytes")
+	_assert_eq(cz_2021[22], 1, "CZ_ENTER 20211103 sex offset 22")
+	var cz_2018 := RAthenaPackets.encode_cz_enter(prof, 2000001, 150001, 111, 500, 1)
+	_assert_eq(cz_2018.size(), 19, "CZ_ENTER 20180620 must be 19 bytes")
+
+	var use_skill := RAthenaPackets.encode_cz_use_skill(prof, 5, 3, 2000001)
+	_assert_eq(use_skill.size(), 10, "CZ_USE_SKILL must be 10 bytes")
+	var ground_skill := RAthenaPackets.encode_cz_use_skill_toground(prof, 18, 4, 160, 192)
+	_assert_eq(ground_skill.size(), 10, "CZ_USE_SKILL_TOGROUND must be 10 bytes")
+
+
+func _test_session_full_flow_and_reconciliation() -> void:
+	var prof := ProtocolProfile.create_unverified_reference_20180620()
+	var mock := MockTransport.new()
+	var session := GameSession.new(prof, mock)
+
+	# 1. Login -> AC_ACCEPT_LOGIN (modern 0x0AC4)
+	session.begin_login("127.0.0.1", 6900, "fixture_user", "fixture_secret")
+	_assert_eq(session.state, GameSession.State.AUTHENTICATING_LOGIN, "State after connect is AUTHENTICATING_LOGIN")
+	_assert_eq(mock.sent_packets.size(), 1, "CA_LOGIN sent")
+
+	mock.push_server_bytes(_build_ac_accept_login_0ac4(2000001, 111, 222, 1, "127.0.0.1", 6121, "TestRO"))
+	_assert_eq(session.state, GameSession.State.AWAITING_CHAR_ECHO, "Single char server auto-connects and awaits 4-byte AID echo")
+	_assert_eq(mock.last_port, 6121, "Connected to char server port 6121")
+
+	# 2. Char server 4-byte AID echo + HC_ACCEPT_ENTER (0x006B) fragmented in 2 pieces
+	var aid_echo := ByteWriter.new()
+	aid_echo.write_u32(2000001)
+	var hc_pkt := _build_hc_accept_enter_006b(prof, 150001, "TestNovice", 0, 10, 5, 120, 120, 40, 40, 2, "prontera.gat")
+	var combined_char := PackedByteArray()
+	combined_char.append_array(aid_echo.to_bytes())
+	combined_char.append_array(hc_pkt)
+	mock.push_server_bytes(combined_char.slice(0, 11))
+	mock.push_server_bytes(combined_char.slice(11))
+
+	_assert_eq(session.state, GameSession.State.CHAR_LIST_READY, "State is CHAR_LIST_READY")
+	_assert_eq(session.characters.size(), 1, "One character parsed")
+	_assert_eq(session.characters[0]["name"], "TestNovice", "Character name parsed")
+
+	# 3. Select character -> HC_NOTIFY_ZONESVR -> CZ_ENTER -> ZC_ACCEPT_ENTER
+	session.select_character(0)
+	_assert_eq(session.state, GameSession.State.SELECTING_CHAR, "State is SELECTING_CHAR")
+	mock.push_server_bytes(_build_hc_notify_zonesvr_0ac5(150001, "prontera.gat", "127.0.0.1", 5121))
+	_assert_eq(session.state, GameSession.State.LOADING_MAP, "Connected to map server port 5121")
+	_assert_eq(mock.last_port, 5121, "Map server port 5121")
+
+	mock.push_server_bytes(_build_zc_accept_enter_0a18(156, 191, 4))
+	_assert_eq(session.state, GameSession.State.IN_GAME, "State is IN_GAME after ZC_ACCEPT_ENTER")
+	_assert_eq(session.current_map, "prontera.gat", "Confirmed map name")
+	_assert_eq(session.confirmed_pos, Vector2i(156, 191), "Confirmed spawn coordinates")
+
+	# 4. Movement & ZC_STOPMOVE reconciliation
+	session.request_move(Vector2i(165, 200))
+	mock.push_server_bytes(_build_zc_notify_playermove(156, 191, 165, 200))
+	_assert_eq(session.confirmed_pos, Vector2i(165, 200), "Move confirmed")
+	mock.push_server_bytes(_build_zc_stopmove(2000001, 160, 195))
+	_assert_eq(session.confirmed_pos, Vector2i(160, 195), "ZC_STOPMOVE reconciles character to server cell")
+
+	# 5. Skills list, hotbar assign, upgrade confirmation, cast success & insufficient SP failure
+	mock.push_server_bytes(_build_zc_par_change(RAthenaPackets.SP_SKILLPOINT, 2))
+	mock.push_server_bytes(_build_zc_skillinfo_list([
+		{"id": 5, "inf": 1, "lv": 1, "sp": 8, "range": 1, "name": "SM_BASH", "up": 1},
+		{"id": 18, "inf": 2, "lv": 1, "sp": 40, "range": 9, "name": "MG_FIREWALL", "up": 0},
+	]))
+	_assert_eq(session.skills.size(), 2, "Received 2 skills from server")
+	_assert_eq(int(session.player_stats["skill_point"]), 2, "Skill points updated via ZC_PAR_CHANGE")
+
+	session.assign_skill_to_hotbar(0, 5)
+	_assert_eq(session.hotbar_slots[0], 5, "Hotbar slot 0 assigned to skill 5")
+
+	# Request upgrade -> level must NOT change locally until server confirms
+	session.request_upgrade_skill(5)
+	_assert_eq(int(session.get_skill(5)["level"]), 1, "Skill level stays 1 until server confirms")
+	mock.push_server_bytes(_build_zc_skillinfo_update(5, 2, 8, 1, 1))
+	mock.push_server_bytes(_build_zc_par_change(RAthenaPackets.SP_SKILLPOINT, 1))
+	_assert_eq(int(session.get_skill(5)["level"]), 2, "Skill level updates after ZC_SKILLINFO_UPDATE")
+	_assert_eq(int(session.player_stats["skill_point"]), 1, "Skill point updates after server confirmation")
+
+	# Cast feedback tracking
+	var cast_events := []
+	session.skill_cast_result.connect(func(ok, sid, lv, msg, _t, _g):
+		cast_events.append({"ok": ok, "sid": sid, "lv": lv, "msg": msg})
+	)
+	session.request_cast_skill(5)
+	mock.push_server_bytes(_build_zc_use_skill_09cb(5, 2, 2000001, 2000001, 1))
+	_assert_eq(cast_events.size(), 1, "Cast confirmation emitted")
+	_assert(cast_events[0]["ok"], "Cast succeeded on ZC_USE_SKILL")
+
+	session.request_cast_skill(18, 0, Vector2i(161, 195))
+	mock.push_server_bytes(_build_zc_ack_touseskill(18, 1)) # cause 1 = insufficient SP
+	_assert_eq(cast_events.size(), 2, "Cast rejection emitted")
+	_assert(not cast_events[1]["ok"], "Rejection reported ok=false")
+	_assert(str(cast_events[1]["msg"]).contains("SP"), "Insufficient SP message shown")
+
+
+func _test_session_20211103_pinned_flow() -> void:
+	var prof := ProtocolProfile.create_rathena_20211103_pinned()
+	_assert(prof.is_pinned_and_configured(), "Pinned 20211103 profile reports pinned revision & PACKETVER")
+	_assert_eq(prof.effective_packetver, 20211103, "Pinned PACKETVER is 20211103")
+
+	var mock := MockTransport.new()
+	var session := GameSession.new(prof, mock)
+	session.begin_login("127.0.0.1", 6900, "fixture_user", "fixture_secret")
+	mock.push_server_bytes(_build_ac_accept_login_0ac4(2000002, 333, 444, 0, "127.0.0.1", 6121, "PinnedRO"))
+
+	var aid_echo := ByteWriter.new()
+	aid_echo.write_u32(2000002)
+	var hc_pkt := _build_hc_accept_enter_006b(prof, 150002, "PinnedNovice", 0, 12, 8, 250, 250, 90, 90, 3, "prontera.gat")
+	var combined := PackedByteArray()
+	combined.append_array(aid_echo.to_bytes())
+	combined.append_array(hc_pkt)
+	mock.push_server_bytes(combined)
+	_assert_eq(session.state, GameSession.State.CHAR_LIST_READY, "20211103 char list parsed")
+	_assert_eq(int(session.characters[0]["hp"]), 250, "20211103 64-bit HP parsed")
+
+	session.select_character(0)
+	mock.push_server_bytes(_build_hc_notify_zonesvr_0ac5(150002, "prontera.gat", "127.0.0.1", 5121))
+	mock.push_server_bytes(_build_zc_accept_enter_02eb(156, 191, 4))
+	_assert_eq(session.state, GameSession.State.IN_GAME, "20211103 map entered via 0x02EB")
+	_assert_eq(session.confirmed_pos, Vector2i(156, 191), "20211103 spawn coordinates")
+
+	mock.push_server_bytes(_build_zc_par_change(RAthenaPackets.SP_SKILLPOINT, 1))
+	mock.push_server_bytes(_build_zc_skillinfo_list_0b32([
+		{"id": 5, "inf": 1, "lv": 1, "sp": 8, "range": 1, "up": 1, "lv2": 1},
+	]))
+	_assert_eq(session.skills.size(), 1, "20211103 0x0B32 skill list parsed")
+	_assert_eq(session.skills[0]["name"], "Bash", "Local SkillCatalog provides name for 0x0B32")
+
+	session.request_upgrade_skill(5)
+	mock.push_server_bytes(_build_zc_skillinfo_update_0b33(5, 1, 2, 8, 1, 1, 2))
+	_assert_eq(int(session.get_skill(5)["level"]), 2, "20211103 0x0B33 skill upgrade confirmed")
+
+	var fail_events := []
+	session.skill_cast_result.connect(func(ok, _sid, _lv, msg, _t, _g):
+		fail_events.append({"ok": ok, "msg": msg})
+	)
+	mock.push_server_bytes(_build_zc_ack_touseskill_14(5, 1))
+	_assert_eq(fail_events.size(), 1, "20211103 14-byte 0x0110 parsed")
+	_assert(not fail_events[0]["ok"], "14-byte 0x0110 marks cast failure")
+
+
+func _test_session_refused_login_and_resume_drop() -> void:
+	var prof := ProtocolProfile.create_unverified_reference_20180620()
+	var mock := MockTransport.new()
+	var session := GameSession.new(prof, mock)
+
+	var failed_msgs := []
+	session.login_failed.connect(func(m): failed_msgs.append(m))
+	session.begin_login("127.0.0.1", 6900, "bad_user", "bad_pass")
+	var ref := ByteWriter.new()
+	ref.write_u16(0x083E)
+	ref.write_u32(1)
+	ref.write_fixed_string("", 20)
+	mock.push_server_bytes(ref.to_bytes())
+	_assert_eq(failed_msgs.size(), 1, "AC_REFUSE_LOGIN emits login_failed")
+	_assert_eq(session.state, GameSession.State.ERROR, "State transitions to ERROR on refused login")
+
+	# Background pause/resume drop triggers RECONNECT_REQUIRED
+	var mock2 := MockTransport.new()
+	var s2 := GameSession.new(prof, mock2)
+	s2.state = GameSession.State.IN_GAME
+	var reconnects := []
+	s2.reconnect_prompted.connect(func(r): reconnects.append(r))
+	s2.on_app_paused()
+	mock2.is_open = false
+	s2.on_app_resumed()
+	_assert_eq(s2.state, GameSession.State.RECONNECT_REQUIRED, "Resume with dropped socket transitions to RECONNECT_REQUIRED")
+	_assert_eq(reconnects.size(), 1, "Reconnect prompt emitted")
+
+
+# --- Synthetic binary fixture builders ---
+
+func _build_ac_accept_login_0ac4(aid: int, lid1: int, lid2: int, sex: int, ip_str: String, port: int, srv_name: String) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0AC4)
+	w.write_u16(64 + 160)
+	w.write_u32(lid1)
+	w.write_u32(aid)
+	w.write_u32(lid2)
+	w.write_u32(0)
+	w.write_fixed_string("2026-12-11", 26)
+	w.write_u8(sex)
+	w.write_bytes(PackedByteArray()) # padded below
+	var token := PackedByteArray()
+	token.resize(17)
+	w.write_bytes(token)
+	var parts := ip_str.split(".")
+	var ip_u32 := int(parts[0]) | (int(parts[1]) << 8) | (int(parts[2]) << 16) | (int(parts[3]) << 24)
+	w.write_u32(ip_u32)
+	w.write_u16(port)
+	w.write_fixed_string(srv_name, 20)
+	w.write_u16(1)
+	w.write_u16(0)
+	w.write_u16(0)
+	var unk := PackedByteArray()
+	unk.resize(128)
+	w.write_bytes(unk)
+	return w.to_bytes()
+
+
+func _build_hc_accept_enter_006b(prof: ProtocolProfile, cid: int, cname: String, job: int, blv: int, jlv: int, hp: int, mhp: int, sp: int, msp: int, skpt: int, map_name: String) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x006B)
+	w.write_u16(27 + prof.char_info_stride)
+	w.write_u8(9)
+	w.write_u8(9)
+	var pad := PackedByteArray()
+	pad.resize(21)
+	w.write_bytes(pad)
+
+	var c := ByteWriter.new()
+	c.write_u32(cid)
+	c.write_u32(0); c.write_u32(0) # base_exp u64
+	c.write_u32(1000) # zeny
+	c.write_u32(0); c.write_u32(0) # job_exp u64
+	c.write_u32(jlv)
+	c.write_u32(0); c.write_u32(0) # opt1, opt2
+	c.write_u32(0); c.write_u32(0); c.write_u32(0) # option, karma, manner
+	c.write_u16(0) # status_point
+	if prof.char_info_64bit_hpsp:
+		c.write_u32(hp); c.write_u32(0)
+		c.write_u32(mhp); c.write_u32(0)
+		c.write_u32(sp); c.write_u32(0)
+		c.write_u32(msp); c.write_u32(0)
+	else:
+		c.write_u32(hp); c.write_u32(mhp)
+		c.write_u16(sp); c.write_u16(msp)
+	c.write_u16(150) # speed
+	c.write_u16(job)
+	c.write_u16(1) # head
+	c.write_u16(0) # body
+	c.write_u16(0) # weapon
+	c.write_u16(blv)
+	c.write_u16(skpt)
+	c.write_u16(0); c.write_u16(0); c.write_u16(0); c.write_u16(0) # acc, shield, acc2, acc3
+	c.write_u16(0); c.write_u16(0) # palettes
+	c.write_fixed_string(cname, 24)
+	for _s in range(6):
+		c.write_u8(1)
+	c.write_u8(0) # slot 0
+	c.write_u8(0) # rename
+	c.write_fixed_string(map_name, 16)
+	var rem := prof.char_info_stride - c.size()
+	if rem > 0:
+		var tail := PackedByteArray()
+		tail.resize(rem)
+		c.write_bytes(tail)
+	w.write_bytes(c.to_bytes())
+	return w.to_bytes()
+
+
+func _build_hc_notify_zonesvr_0ac5(cid: int, map_name: String, ip_str: String, port: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0AC5)
+	w.write_u32(cid)
+	w.write_fixed_string(map_name, 16)
+	var parts := ip_str.split(".")
+	w.write_u32(int(parts[0]) | (int(parts[1]) << 8) | (int(parts[2]) << 16) | (int(parts[3]) << 24))
+	w.write_u16(port)
+	var dom := PackedByteArray()
+	dom.resize(128)
+	w.write_bytes(dom)
+	return w.to_bytes()
+
+
+func _build_zc_accept_enter_0a18(x: int, y: int, dir: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0A18)
+	w.write_u32(1234)
+	w.write_bytes(GridCoords.encode_pos_dir(x, y, dir))
+	w.write_u8(5)
+	w.write_u8(5)
+	w.write_u16(0)
+	w.write_u8(1)
+	return w.to_bytes()
+
+
+func _build_zc_notify_playermove(x0: int, y0: int, x1: int, y1: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0087)
+	w.write_u32(2000)
+	w.write_bytes(GridCoords.encode_move_data(x0, y0, x1, y1))
+	return w.to_bytes()
+
+
+func _build_zc_stopmove(aid: int, x: int, y: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0088)
+	w.write_u32(aid)
+	w.write_u16(x)
+	w.write_u16(y)
+	return w.to_bytes()
+
+
+func _build_zc_par_change(var_id: int, val: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x00B0)
+	w.write_u16(var_id)
+	w.write_u32(val)
+	return w.to_bytes()
+
+
+func _build_zc_skillinfo_list(items: Array) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x010F)
+	w.write_u16(4 + items.size() * 37)
+	for it in items:
+		w.write_u16(int(it["id"]))
+		w.write_u32(int(it["inf"]))
+		w.write_u16(int(it["lv"]))
+		w.write_u16(int(it["sp"]))
+		w.write_u16(int(it["range"]))
+		w.write_fixed_string(str(it["name"]), 24)
+		w.write_u8(int(it["up"]))
+	return w.to_bytes()
+
+
+func _build_zc_skillinfo_update(sid: int, lv: int, sp: int, rng: int, up: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x010E)
+	w.write_u16(sid)
+	w.write_u16(lv)
+	w.write_u16(sp)
+	w.write_u16(rng)
+	w.write_u8(up)
+	return w.to_bytes()
+
+
+func _build_zc_use_skill_09cb(sid: int, lv: int, tid: int, src_id: int, ok: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x09CB)
+	w.write_u16(sid)
+	w.write_u32(lv)
+	w.write_u32(tid)
+	w.write_u32(src_id)
+	w.write_u8(ok)
+	return w.to_bytes()
+
+
+func _build_zc_accept_enter_02eb(x: int, y: int, dir: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x02EB)
+	w.write_u32(1234)
+	w.write_bytes(GridCoords.encode_pos_dir(x, y, dir))
+	w.write_u8(5)
+	w.write_u8(5)
+	w.write_u16(0)
+	return w.to_bytes()
+
+
+func _build_zc_skillinfo_list_0b32(items: Array) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0B32)
+	w.write_u16(4 + items.size() * 15)
+	for it in items:
+		w.write_u16(int(it["id"]))
+		w.write_u32(int(it["inf"]))
+		w.write_u16(int(it["lv"]))
+		w.write_u16(int(it["sp"]))
+		w.write_u16(int(it["range"]))
+		w.write_u8(int(it["up"]))
+		w.write_u16(int(it["lv2"]))
+	return w.to_bytes()
+
+
+func _build_zc_skillinfo_update_0b33(sid: int, inf: int, lv: int, sp: int, rng: int, up: int, lv2: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0B33)
+	w.write_u16(sid)
+	w.write_u32(inf)
+	w.write_u16(lv)
+	w.write_u16(sp)
+	w.write_u16(rng)
+	w.write_u8(up)
+	w.write_u16(lv2)
+	return w.to_bytes()
+
+
+func _build_zc_ack_touseskill_14(sid: int, cause: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0110)
+	w.write_u16(sid)
+	w.write_u32(0)
+	w.write_u32(0)
+	w.write_u8(0)
+	w.write_u8(cause)
+	return w.to_bytes()
+
+
+func _build_zc_ack_touseskill(sid: int, cause: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0110)
+	w.write_u16(sid)
+	w.write_u16(0)
+	w.write_u16(0)
+	w.write_u8(0)
+	w.write_u8(cause)
+	return w.to_bytes()

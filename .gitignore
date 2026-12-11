@@ -1,0 +1,17 @@
+# Godot 4
+.godot/
+*.tmp
+*.export_presets.bak
+android/build/
+build/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Local test endpoint overrides (never commit credentials)
+config/local_server.cfg
+
+# Cloned upstream rAthena emulator source
+rathena/
+

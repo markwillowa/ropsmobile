@@ -1,0 +1,571 @@
+class_name RAthenaPackets
+extends RefCounted
+## Pure rAthena packet encoders and decoders parameterized by ProtocolProfile.
+## Keep all packet layouts here; never place packet framing in scenes or UI scripts.
+
+## Standard rAthena SP parameter IDs (ZC_PAR_CHANGE)
+const SP_SPEED := 0
+const SP_BASEEXP := 1
+const SP_JOBEXP := 2
+const SP_HP := 5
+const SP_MAXHP := 6
+const SP_SP := 7
+const SP_MAXSP := 8
+const SP_STATUSPOINT := 9
+const SP_BASELEVEL := 11
+const SP_SKILLPOINT := 12
+const SP_JOBLEVEL := 55
+
+
+static func encode_ca_login(profile: ProtocolProfile, username: String, password: String) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CA_LOGIN"))
+	w.write_u32(profile.client_version_field)
+	w.write_fixed_string(username, 24)
+	w.write_fixed_string(password, 24)
+	w.write_u8(profile.client_type)
+	return w.to_bytes()
+
+
+static func decode_ac_accept_login(profile: ProtocolProfile, pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var _pkt_len := r.read_u16()
+	var login_id1 := r.read_u32()
+	var account_id := r.read_u32()
+	var login_id2 := r.read_u32()
+	var last_ip := r.read_u32()
+	var last_login := r.read_fixed_string(26)
+	var sex := r.read_u8()
+
+	var opcode := pkt[0] | (pkt[1] << 8)
+	var is_modern := (opcode == 0x0AC4) or (opcode != 0x0069 and profile.ac_accept_login_is_modern)
+	if is_modern:
+		r.skip(17) # web_auth_token
+
+	var entry_size := 160 if is_modern else 32
+	var servers: Array[Dictionary] = []
+	while r.remaining() >= entry_size:
+		var ip_u32 := r.read_u32()
+		var port := r.read_u16()
+		var srv_name := r.read_fixed_string(20)
+		var users := r.read_u16()
+		var state := r.read_u16()
+		var property := r.read_u16()
+		if is_modern:
+			r.skip(128) # unknown / reserved
+		servers.append({
+			"ip": ByteReader.ipv4_u32_to_string(ip_u32),
+			"port": port,
+			"name": srv_name,
+			"users": users,
+			"state": state,
+			"property": property,
+		})
+
+	return {
+		"ok": not r.has_error(),
+		"account_id": account_id,
+		"login_id1": login_id1,
+		"login_id2": login_id2,
+		"last_ip": ByteReader.ipv4_u32_to_string(last_ip),
+		"last_login": last_login,
+		"sex": sex,
+		"servers": servers,
+	}
+
+
+static func decode_ac_refuse_login(pkt: PackedByteArray) -> Dictionary:
+	var opcode := pkt[0] | (pkt[1] << 8)
+	var r := ByteReader.new(pkt, 2)
+	var error_code := r.read_u32() if opcode == 0x083E else r.read_u8()
+	var block_date := r.read_fixed_string(20)
+	return {
+		"ok": not r.has_error(),
+		"error_code": error_code,
+		"block_date": block_date,
+		"message": _describe_login_error(error_code, block_date),
+	}
+
+
+static func encode_ch_enter(profile: ProtocolProfile, account_id: int, login_id1: int, login_id2: int, sex: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CH_ENTER"))
+	w.write_u32(account_id)
+	w.write_u32(login_id1)
+	w.write_u32(login_id2)
+	w.write_u16(profile.client_type)
+	w.write_u8(sex)
+	return w.to_bytes()
+
+
+static func decode_hc_accept_enter(profile: ProtocolProfile, pkt: PackedByteArray) -> Dictionary:
+	var opcode := pkt[0] | (pkt[1] << 8)
+	var r := ByteReader.new(pkt, 2)
+	var _pkt_len := r.read_u16()
+
+	# 0x006B includes header metadata before CHARACTER_INFO[]; 0x099D sends list directly.
+	var max_slots := 9
+	var available_slots := 9
+	if opcode == 0x006B:
+		var header_extra := maxi(profile.hc_accept_enter_header_bytes - 4, 0)
+		if header_extra >= 3 and r.remaining() >= header_extra:
+			max_slots = r.read_u8()
+			available_slots = r.read_u8()
+			r.skip(header_extra - 2)
+		elif header_extra > 0:
+			r.skip(header_extra)
+
+	var stride := profile.char_info_stride
+	var chars: Array[Dictionary] = []
+	while r.remaining() >= stride:
+		var start_pos := r.position()
+		var char_id := r.read_u32()
+		var base_exp := r.read_u64() if stride >= 147 else r.read_u32()
+		var zeny := r.read_u32()
+		var job_exp := r.read_u64() if stride >= 147 else r.read_u32()
+		var job_level := r.read_u32()
+		r.skip(8) # opt1, opt2
+		var option := r.read_u32()
+		var karma := r.read_u32()
+		var manner := r.read_u32()
+		var status_point := r.read_u16()
+		var hp := r.read_u64() if profile.char_info_64bit_hpsp else (r.read_u32() if stride >= 155 else r.read_u16())
+		var max_hp := r.read_u64() if profile.char_info_64bit_hpsp else (r.read_u32() if stride >= 155 else r.read_u16())
+		var sp := r.read_u64() if profile.char_info_64bit_hpsp else r.read_u16()
+		var max_sp := r.read_u64() if profile.char_info_64bit_hpsp else r.read_u16()
+		var speed := r.read_u16()
+		var job := r.read_u16()
+		var head := r.read_u16()
+		var body := r.read_u16() if stride >= 155 else 0
+		var weapon := r.read_u16()
+		var base_level := r.read_u16()
+		var sp_point := r.read_u16()
+		var accessory := r.read_u16()
+		var shield := r.read_u16()
+		var accessory2 := r.read_u16()
+		var accessory3 := r.read_u16()
+		var headpalette := r.read_u16()
+		var bodypalette := r.read_u16()
+		var char_name := r.read_fixed_string(24)
+		var str_stat := r.read_u8()
+		var agi_stat := r.read_u8()
+		var vit_stat := r.read_u8()
+		var int_stat := r.read_u8()
+		var dex_stat := r.read_u8()
+		var luk_stat := r.read_u8()
+		var slot := r.read_u8()
+		var rename_flag := r.read_u8()
+		var map_name := ""
+		if stride - (r.position() - start_pos) >= 16:
+			map_name = r.read_fixed_string(16)
+		var consumed := r.position() - start_pos
+		if consumed < stride:
+			r.skip(stride - consumed)
+
+		chars.append({
+			"char_id": char_id,
+			"base_exp": base_exp,
+			"zeny": zeny,
+			"job_exp": job_exp,
+			"job_level": job_level,
+			"option": option,
+			"karma": karma,
+			"manner": manner,
+			"status_point": status_point,
+			"hp": hp,
+			"max_hp": max_hp,
+			"sp": sp,
+			"max_sp": max_sp,
+			"speed": speed,
+			"job": job,
+			"head": head,
+			"body": body,
+			"weapon": weapon,
+			"base_level": base_level,
+			"sp_point": sp_point,
+			"accessory": accessory,
+			"shield": shield,
+			"accessory2": accessory2,
+			"accessory3": accessory3,
+			"headpalette": headpalette,
+			"bodypalette": bodypalette,
+			"name": char_name,
+			"stats": {"str": str_stat, "agi": agi_stat, "vit": vit_stat, "int": int_stat, "dex": dex_stat, "luk": luk_stat},
+			"slot": slot,
+			"rename_flag": rename_flag,
+			"map_name": map_name,
+		})
+
+	return {
+		"ok": not r.has_error(),
+		"max_slots": max_slots,
+		"available_slots": available_slots,
+		"characters": chars,
+	}
+
+
+static func decode_hc_refuse_enter(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var err_code := r.read_u8()
+	return {"ok": not r.has_error(), "error_code": err_code}
+
+
+static func encode_ch_select_char(profile: ProtocolProfile, slot: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CH_SELECT_CHAR"))
+	w.write_u8(slot)
+	return w.to_bytes()
+
+
+static func decode_hc_notify_zonesvr(profile: ProtocolProfile, pkt: PackedByteArray) -> Dictionary:
+	var opcode := pkt[0] | (pkt[1] << 8)
+	var r := ByteReader.new(pkt, 2)
+	var char_id := r.read_u32()
+	var map_name := r.read_fixed_string(16)
+	var ip_u32 := r.read_u32()
+	var port := r.read_u16()
+	var domain := ""
+	if opcode == 0x0AC5 or (opcode != 0x0071 and profile.hc_notify_zonesvr_is_modern and r.remaining() >= 128):
+		domain = r.read_fixed_string(128)
+	return {
+		"ok": not r.has_error(),
+		"char_id": char_id,
+		"map_name": map_name,
+		"ip": ByteReader.ipv4_u32_to_string(ip_u32),
+		"port": port,
+		"domain": domain,
+	}
+
+
+static func encode_cz_enter(profile: ProtocolProfile, account_id: int, char_id: int, login_id1: int, client_tick: int, sex: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_ENTER"))
+	w.write_u32(account_id)
+	w.write_u32(char_id)
+	w.write_u32(login_id1)
+	w.write_u32(client_tick)
+	if profile.cz_enter_length >= 23:
+		w.write_u32(0) # client_tick upper / reserved padding at offsets 18..21
+	w.write_u8(sex)
+	return w.to_bytes()
+
+
+static func decode_zc_aid(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var account_id := r.read_u32()
+	return {"ok": not r.has_error(), "account_id": account_id}
+
+
+static func decode_zc_accept_enter(profile: ProtocolProfile, pkt: PackedByteArray) -> Dictionary:
+	var opcode := pkt[0] | (pkt[1] << 8)
+	var r := ByteReader.new(pkt, 2)
+	var start_time := r.read_u32()
+	var pos_bytes := r.read_bytes(3)
+	var pos := GridCoords.decode_pos_dir(pos_bytes, 0)
+	var x_size := r.read_u8()
+	var y_size := r.read_u8()
+	var font := 0
+	var sex := 0
+	if opcode != 0x0073 and (profile.zc_accept_enter_has_font or r.remaining() >= 2):
+		font = r.read_u16()
+	if opcode == 0x0A18 or (opcode != 0x02EB and profile.zc_accept_enter_has_sex and r.remaining() >= 1):
+		sex = r.read_u8()
+	return {
+		"ok": not r.has_error() and pos.get("ok", false),
+		"start_time": start_time,
+		"x": pos.get("x", 0),
+		"y": pos.get("y", 0),
+		"dir": pos.get("dir", 0),
+		"x_size": x_size,
+		"y_size": y_size,
+		"font": font,
+		"sex": sex,
+	}
+
+
+static func encode_cz_notify_actorinit(profile: ProtocolProfile) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_NOTIFY_ACTORINIT"))
+	return w.to_bytes()
+
+
+static func encode_cz_request_time(profile: ProtocolProfile, client_tick: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_REQUEST_TIME"))
+	w.write_u32(client_tick)
+	return w.to_bytes()
+
+
+static func encode_cz_request_move(profile: ProtocolProfile, gx: int, gy: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_REQUEST_MOVE"))
+	w.write_bytes(GridCoords.encode_pos_dir(gx, gy, 0))
+	return w.to_bytes()
+
+
+static func decode_zc_notify_playermove(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var move_start_time := r.read_u32()
+	var move_bytes := r.read_bytes(6)
+	var mv := GridCoords.decode_move_data(move_bytes, 0)
+	return {
+		"ok": not r.has_error() and mv.get("ok", false),
+		"move_start_time": move_start_time,
+		"src_x": mv.get("x0", 0),
+		"src_y": mv.get("y0", 0),
+		"dst_x": mv.get("x1", 0),
+		"dst_y": mv.get("y1", 0),
+		"sx0": mv.get("sx0", 0),
+		"sy0": mv.get("sy0", 0),
+	}
+
+
+static func decode_zc_stopmove(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var account_id := r.read_u32()
+	var x := r.read_u16()
+	var y := r.read_u16()
+	return {"ok": not r.has_error(), "account_id": account_id, "x": x, "y": y}
+
+
+static func decode_zc_npcack_mapmove(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var map_name := r.read_fixed_string(16)
+	var x := r.read_u16()
+	var y := r.read_u16()
+	return {"ok": not r.has_error(), "map_name": map_name, "x": x, "y": y}
+
+
+static func decode_zc_par_change(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var var_id := r.read_u16()
+	var value := r.read_u32()
+	return {"ok": not r.has_error(), "var_id": var_id, "value": value}
+
+
+static func decode_zc_status(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var status_point := r.read_u16()
+	var str_base := r.read_u8()
+	var str_plus := r.read_u8()
+	var agi_base := r.read_u8()
+	var agi_plus := r.read_u8()
+	var vit_base := r.read_u8()
+	var vit_plus := r.read_u8()
+	var int_base := r.read_u8()
+	var int_plus := r.read_u8()
+	var dex_base := r.read_u8()
+	var dex_plus := r.read_u8()
+	var luk_base := r.read_u8()
+	var luk_plus := r.read_u8()
+	return {
+		"ok": not r.has_error(),
+		"status_point": status_point,
+		"str": str_base + str_plus,
+		"agi": agi_base + agi_plus,
+		"vit": vit_base + vit_plus,
+		"int": int_base + int_plus,
+		"dex": dex_base + dex_plus,
+		"luk": luk_base + luk_plus,
+	}
+
+
+static func decode_zc_skillinfo_list(pkt: PackedByteArray) -> Dictionary:
+	var opcode := pkt[0] | (pkt[1] << 8)
+	var r := ByteReader.new(pkt, 2)
+	var _pkt_len := r.read_u16()
+	var skills: Array[Dictionary] = []
+	var is_v2_no_name := (opcode == 0x0B32)
+	var entry_size := 15 if is_v2_no_name else 37
+	while r.remaining() >= entry_size:
+		var skill_id := r.read_u16()
+		var inf := r.read_u32()
+		var level := r.read_u16()
+		var sp := r.read_u16()
+		var skill_range := r.read_u16()
+		var skill_name := "" if is_v2_no_name else r.read_fixed_string(24)
+		var upgradable := r.read_u8() != 0
+		var level2 := r.read_u16() if is_v2_no_name else 0
+		skills.append({
+			"skill_id": skill_id,
+			"inf": inf,
+			"level": level,
+			"sp": sp,
+			"range": skill_range,
+			"name": skill_name,
+			"upgradable": upgradable,
+			"level2": level2,
+		})
+	return {"ok": not r.has_error(), "skills": skills}
+
+
+static func decode_zc_skillinfo_update(pkt: PackedByteArray) -> Dictionary:
+	var opcode := pkt[0] | (pkt[1] << 8)
+	var r := ByteReader.new(pkt, 2)
+	var skill_id := r.read_u16()
+	var has_inf := (opcode == 0x0B33 or opcode == 0x0B31 or opcode == 0x07E1)
+	var inf := r.read_u32() if has_inf else 0
+	var level := r.read_u16()
+	var sp := r.read_u16()
+	var skill_range := r.read_u16()
+	if opcode == 0x0111:
+		var _name := r.read_fixed_string(24)
+	var upgradable := r.read_u8() != 0
+	var level2 := r.read_u16() if (opcode == 0x0B33 or opcode == 0x0B31) and r.remaining() >= 2 else 0
+	return {
+		"ok": not r.has_error(),
+		"skill_id": skill_id,
+		"inf": inf,
+		"has_inf": has_inf,
+		"level": level,
+		"sp": sp,
+		"range": skill_range,
+		"upgradable": upgradable,
+		"level2": level2,
+	}
+
+
+static func encode_cz_upgrade_skilllevel(profile: ProtocolProfile, skill_id: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_UPGRADE_SKILLLEVEL"))
+	w.write_u16(skill_id)
+	return w.to_bytes()
+
+
+static func encode_cz_use_skill(profile: ProtocolProfile, skill_id: int, skill_lv: int, target_id: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_USE_SKILL"))
+	w.write_u16(skill_lv)
+	w.write_u16(skill_id)
+	w.write_u32(target_id)
+	return w.to_bytes()
+
+
+static func encode_cz_use_skill_toground(profile: ProtocolProfile, skill_id: int, skill_lv: int, gx: int, gy: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_USE_SKILL_TOGROUND"))
+	w.write_u16(skill_lv)
+	w.write_u16(skill_id)
+	w.write_u16(gx)
+	w.write_u16(gy)
+	return w.to_bytes()
+
+
+static func decode_zc_use_skill(profile: ProtocolProfile, pkt: PackedByteArray) -> Dictionary:
+	var opcode := pkt[0] | (pkt[1] << 8)
+	var r := ByteReader.new(pkt, 2)
+	var skill_id := r.read_u16()
+	var skill_lv := r.read_u32() if (opcode == 0x09CB or (profile.zc_use_skill_32bit_level and pkt.size() >= 17)) else r.read_u16()
+	var target_id := r.read_u32()
+	var src_id := r.read_u32()
+	var result := r.read_u8() != 0
+	return {
+		"ok": not r.has_error(),
+		"skill_id": skill_id,
+		"level": skill_lv,
+		"target_id": target_id,
+		"src_id": src_id,
+		"result": result,
+	}
+
+
+static func decode_zc_ack_touseskill(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var skill_id := r.read_u16()
+	var is_32bit := pkt.size() >= 14
+	var btype := r.read_u32() if is_32bit else r.read_u16()
+	var item_id := r.read_u32() if is_32bit else r.read_u16()
+	var flag := r.read_u8()
+	var cause := r.read_u8()
+	return {
+		"ok": not r.has_error(),
+		"skill_id": skill_id,
+		"btype": btype,
+		"item_id": item_id,
+		"flag": flag,
+		"cause": cause,
+		"message": describe_skill_failure(cause, btype),
+	}
+
+
+static func decode_zc_notify_skill(pkt: PackedByteArray) -> Dictionary:
+	var opcode := pkt[0] | (pkt[1] << 8)
+	var r := ByteReader.new(pkt, 2)
+	var skill_id := r.read_u16()
+	var src_id := r.read_u32()
+	var target_id := r.read_u32()
+	var tick := r.read_u32()
+	var src_speed := r.read_u32()
+	var dst_speed := r.read_u32()
+	var damage := r.read_u32() if opcode == 0x01DE else r.read_i16()
+	var level := r.read_u16()
+	var div := r.read_u16()
+	var skill_type := r.read_u8()
+	return {
+		"ok": not r.has_error(),
+		"skill_id": skill_id,
+		"src_id": src_id,
+		"target_id": target_id,
+		"tick": tick,
+		"src_speed": src_speed,
+		"dst_speed": dst_speed,
+		"damage": damage,
+		"level": level,
+		"div": div,
+		"type": skill_type,
+	}
+
+
+static func decode_zc_notify_groundskill(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var skill_id := r.read_u16()
+	var src_id := r.read_u32()
+	var level := r.read_u16()
+	var x := r.read_u16()
+	var y := r.read_u16()
+	var start_time := r.read_u32()
+	return {
+		"ok": not r.has_error(),
+		"skill_id": skill_id,
+		"src_id": src_id,
+		"level": level,
+		"x": x,
+		"y": y,
+		"start_time": start_time,
+	}
+
+
+static func decode_sc_notify_ban(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var err_code := r.read_u8()
+	return {"ok": not r.has_error(), "error_code": err_code}
+
+
+static func _describe_login_error(code: int, block_date: String) -> String:
+	match code:
+		0: return "Unregistered ID."
+		1: return "Incorrect password."
+		2: return "Account has expired."
+		3: return "Rejected from server."
+		4: return "Blocked until %s." % block_date
+		5: return "Your client version is not allowed."
+		6: return "You are prohibited from logging in until %s." % block_date
+		7: return "Server is overpopulated."
+		99: return "This account has been permanently banned."
+		_: return "Login refused (code %d)." % code
+
+
+static func describe_skill_failure(cause: int, btype: int = 0) -> String:
+	match cause:
+		0: return "Skill failed."
+		1: return "Insufficient SP."
+		2: return "Insufficient HP."
+		3: return "Skill failed: memo error."
+		4: return "Skill is still on delay/cooldown."
+		5: return "Insufficient zeny."
+		6: return "Cannot use skill with current weapon."
+		7: return "Requires red gemstone."
+		8: return "Requires blue gemstone."
+		9: return "Overweight (90%+)."
+		10: return "Skill failed (type %d)." % btype
+		_: return "Skill cast rejected (cause=%d, type=%d)." % [cause, btype]
