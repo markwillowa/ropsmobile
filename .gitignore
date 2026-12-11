@@ -25,3 +25,6 @@ raw_assets/*
 *.grf
 *.gpf
 
+
+# Python bytecode from tools/
+__pycache__/

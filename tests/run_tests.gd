@@ -15,6 +15,7 @@ func _init() -> void:
 	_test_session_full_flow_and_reconciliation()
 	_test_session_20211103_pinned_flow()
 	_test_session_refused_login_and_resume_drop()
+	_test_generated_length_tables()
 
 	print("----------------------------------------")
 	print("Tests passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -307,7 +308,51 @@ func _test_session_20211103_pinned_flow() -> void:
 	mock.push_server_bytes(_build_zc_ack_touseskill_14(5, 1))
 	_assert_eq(fail_events.size(), 1, "20211103 14-byte 0x0110 parsed")
 	_assert(not fail_events[0]["ok"], "14-byte 0x0110 marks cast failure")
+
+	# A real server sends many packets the client does not handle (inventory, markers...).
+	# With the generated length table they must be framed and skipped, not end the session.
+	var burst := ByteWriter.new()
+	burst.write_u16(0x0B08) # ZC_INVENTORY_START (variable)
+	burst.write_u16(8)
+	burst.write_bytes(PackedByteArray([0, 0, 0, 0]))
+	burst.write_u16(0x0B0B) # ZC_INVENTORY_END (fixed 4)
+	burst.write_u8(0)
+	burst.write_u8(0)
+	burst.write_u16(0x09C1) # ZC_C_MARKERINFO (fixed 10, not handled by the client)
+	burst.write_u32(1)
+	burst.write_u16(10)
+	burst.write_u16(20)
+	burst.write_bytes(_build_zc_par_change(RAthenaPackets.SP_HP, 123))
+	var burst_bytes := burst.to_bytes()
+	for i in range(burst_bytes.size()):
+		mock.push_server_bytes(burst_bytes.slice(i, i + 1))
+	_assert_eq(session.state, GameSession.State.IN_GAME, "Unhandled server packets are skipped, session stays in game")
+	_assert_eq(int(session.player_stats["hp"]), 123, "Packet after skipped ones is still parsed")
 	session.free()
+
+
+func _test_generated_length_tables() -> void:
+	var gen: Dictionary = ProtocolProfile.GeneratedLengths20211103.LENGTHS
+	_assert(gen.size() > 500, "Generated 20211103 table is populated")
+	_assert_eq(ProtocolProfile.GeneratedLengths20211103.PACKETVER, 20211103, "Generated table PACKETVER")
+	_assert_eq(ProtocolProfile.GeneratedLengths20211103.RATHENA_REVISION, ProtocolProfile.PINNED_CLONE_REVISION, "Generated table matches pinned revision")
+
+	# Every server->client packet the client registers by hand must agree with the table
+	# generated from rAthena, so a hand-typed length can never silently misframe.
+	var profiles := [ProtocolProfile.create_rathena_20211103_pinned(), ProtocolProfile.create_unverified_reference_20180620()]
+	var tables := [gen, ProtocolProfile.GeneratedLengths20180620.LENGTHS]
+	for i in range(profiles.size()):
+		var prof: ProtocolProfile = profiles[i]
+		var table: Dictionary = tables[i]
+		for logical_name in prof.packet_ids:
+			if not (logical_name.begins_with("AC_") or logical_name.begins_with("HC_") or logical_name.begins_with("ZC_") or logical_name.begins_with("SC_")):
+				continue
+			var opcode: int = prof.packet_ids[logical_name]
+			if table.has(opcode):
+				_assert_eq(int(prof.packet_lengths[opcode]), int(table[opcode]), "%s %s 0x%04X length matches generated table" % [prof.profile_name, logical_name, opcode])
+
+	_assert_eq(int(gen[0x0B0B]), 4, "ZC_INVENTORY_END is fixed 4 bytes")
+	_assert_eq(int(gen[0x0B32]), -1, "ZC_SKILLINFO_LIST is variable length")
 
 
 func _test_session_refused_login_and_resume_drop() -> void:

@@ -8,6 +8,13 @@ extends RefCounted
 ## enables RENEWAL in src/config/renewal.hpp unless PRERE is defined.
 
 const PINNED_CLONE_REVISION := "1c3305835acb7387463b9e1395c2b58082bc8a1b"
+
+## Full server->client length tables generated from the rAthena source by
+## tools/packetgen/generate_packet_lengths.py. They let PacketBuffer frame every
+## packet the server can send, so packets the client does not handle are skipped
+## instead of ending the session.
+const GeneratedLengths20211103 := preload("res://scripts/protocol/generated/rathena_20211103_lengths.gd")
+const GeneratedLengths20180620 := preload("res://scripts/protocol/generated/rathena_20180620_lengths.gd")
 const PINNED_CLONE_PACKETVER := 20211103
 
 var profile_name: String = "rathena_20211103"
@@ -78,7 +85,17 @@ func register_packet(logical_name: String, opcode: int, byte_length: int) -> voi
 
 func register_ignored_packet(opcode: int, byte_length: int) -> void:
 	ignored_packet_ids[opcode] = true
-	packet_lengths[opcode] = byte_length
+	# The generated table is authoritative for lengths; only fill gaps.
+	if not packet_lengths.has(opcode):
+		packet_lengths[opcode] = byte_length
+
+
+## Loads a generated length table as the framing baseline. Explicit register_packet
+## calls made afterwards override individual entries.
+func load_generated_lengths(lengths: Dictionary) -> void:
+	packet_lengths = {}
+	for opcode in lengths:
+		packet_lengths[int(opcode)] = int(lengths[opcode])
 
 
 func get_opcode(logical_name: String) -> int:
@@ -106,6 +123,7 @@ static func create_rathena_20211103_pinned() -> ProtocolProfile:
 	p.obfuscation_enabled = false
 	p.obfuscation_keys = [0, 0, 0]
 	p.obfuscate_first_map_packet = true
+	p.load_generated_lengths(GeneratedLengths20211103.LENGTHS)
 
 	p.expects_char_aid_echo = true
 	p.expects_map_aid_echo = false
@@ -184,6 +202,7 @@ static func create_unverified_reference_20180620() -> ProtocolProfile:
 	p.profile_name = "reference_20180620_unverified"
 	p.pinned_rathena_revision = "UNPINNED_REFERENCE_20180620"
 	p.effective_packetver = 20180620
+	p.load_generated_lengths(GeneratedLengths20180620.LENGTHS)
 	p.char_info_stride = 155
 	p.char_info_64bit_hpsp = false
 	p.cz_enter_length = 19
@@ -199,7 +218,7 @@ static func create_unverified_reference_20180620() -> ProtocolProfile:
 
 
 static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
-	p.register_ignored_packet(0x082D, 29)  # HC_ACCEPT_ENTER2
+	p.register_ignored_packet(0x082D, -1)  # HC_ACCEPT_ENTER2
 	p.register_ignored_packet(0x020D, -1)  # HC_BLOCK_CHARACTER
 	p.register_ignored_packet(0x08B9, 12)  # HC_SECOND_PASSWD_LOGIN
 	p.register_ignored_packet(0x09A0, 6)   # HC_CHARLIST_NOTIFY
@@ -247,6 +266,13 @@ static func load_with_config_file(cfg_path: String) -> Dictionary:
 	var pv := int(cfg.get_value("protocol", "effective_packetver", PINNED_CLONE_PACKETVER))
 	if pv == 20180620:
 		profile = create_unverified_reference_20180620()
+	elif pv != PINNED_CLONE_PACKETVER:
+		return {
+			"ok": false,
+			"profile": profile,
+			"endpoint": endpoint,
+			"error": "No packet tables for PACKETVER %d. Generate them with tools/packetgen (see README) and add a profile." % pv,
+		}
 
 	endpoint["host"] = str(cfg.get_value("server", "host", "127.0.0.1"))
 	endpoint["login_port"] = int(cfg.get_value("server", "login_port", 6900))
