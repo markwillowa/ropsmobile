@@ -12,12 +12,6 @@ build/
 # Local test endpoint overrides (never commit credentials)
 config/local_server.cfg
 
-# Cloned upstream rAthena emulator source
-rathena/
-
-# Build
-build/
-
 # Raw RO client files / GRFs for offline conversion (never bundled in APK)
 raw_assets/*
 !raw_assets/.gdignore
