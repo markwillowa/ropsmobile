@@ -3,154 +3,351 @@
 Original, native Godot 4 + GDScript mobile client for a pre-renewal rAthena server.
 Built from scratch without forking `roBrowserLegacy`, embedding a WebView, or wrapping the Windows RO executable.
 
----
+**Contents**
 
-## Compatibility Target & Project Status
-
-- **Cloned official rAthena repository**: `./rathena` (ignored by Git via `.gitignore` and by Godot via `.gdignore`)
-- **Pinned rAthena revision**: `1c3305835acb7387463b9e1395c2b58082bc8a1b`
-- **Cloned upstream `PACKETVER`**: `20211103` (`rathena/src/config/packets.hpp`, where `PACKETVER_RE_NUM = 20211103`)
-- **Pre-renewal vs `PACKETVER`**: `rathena/src/config/renewal.hpp` enables `RENEWAL` by default unless `PRERE` is defined. Pre-renewal gameplay and `PACKETVER` are separate settings.
-- **Packet obfuscation**: `rathena/src/config/packets.hpp` enables `PACKET_OBFUSCATION` for `PACKETVER >= 20110817`, while `rathena/src/map/clif_obfuscation.hpp` sets `clif_cryptKey = {0, 0, 0}` for `PACKETVER > 20180307` unless custom `PACKET_OBFUSCATION_KEY1..3` are defined.
-- **Current verification status**: All source files, scenes, and synthetic-fixture tests (`tests/run_tests.gd`) are in place. Headless GDScript test execution, Android APK export, live server connection, and physical-device verification have not been run yet because Godot 4 and Android SDK/`adb` are not installed on this build machine.
-
----
-
-## Complete Configuration Guide
-
-### Step 1: Inspect & Pin Your rAthena Server Target
-
-If you are connecting to an existing private test server, inspect its exact configuration rather than assuming defaults. If you are building the cloned `./rathena` emulator for local pre-renewal testing:
-
-1. **Record the server Git revision**:
-   ```powershell
-   git -C rathena rev-parse HEAD
-   ```
-2. **Confirm Pre-Renewal mode (`PRERE`) & `PACKETVER` separately**:
-   - In `rathena/src/custom/defines_pre.hpp`, define pre-renewal gameplay and pin your chosen `PACKETVER` (for example `20211103` to match the cloned upstream default, or your existing Windows client's `PACKETVER` such as `20180620`):
-     ```cpp
-     #define PRERE
-     #define PACKETVER 20211103
-     ```
-   - On Linux CMake/autotools builds, pre-renewal + packetver can also be set via:
-     ```bash
-     ./configure --disable-renewal --enable-packetver=20211103
-     ```
-3. **Check packet obfuscation settings**:
-   - Check `rathena/src/config/packets.hpp` (`PACKET_OBFUSCATION`) and `rathena/src/map/clif_obfuscation.hpp`:
-     - For `PACKETVER > 20180307`, `clif_cryptKey` is `{0, 0, 0}` unless `PACKET_OBFUSCATION_KEY1`, `PACKET_OBFUSCATION_KEY2`, and `PACKET_OBFUSCATION_KEY3` are explicitly defined in `src/custom/defines_pre.hpp`.
-     - For `20110817 <= PACKETVER <= 20180307`, record the 3 hex keys from `clif_obfuscation.hpp` and check `packet_obfuscation` in `rathena/conf/battle/client.conf`.
-4. **Configure rAthena private LAN endpoints (for mobile device testing)**:
-   - On a physical Android phone connected to the same private LAN/Wi-Fi/VPN, `127.0.0.1` will point to the phone itself, **not** your server PC.
-   - In `rathena/conf/char_athena.conf` (`char_ip`) and `rathena/conf/map_athena.conf` (`map_ip`), set your server host's private LAN IP (or configure `rathena/conf/subnet_athena.conf` so LAN clients receive the LAN IP instead of `127.0.0.1`).
-   - In `rathena/conf/login_athena.conf`, verify `login_port` (default `6900`). Do **not** disable password checks or weaken production login settings.
-   - Create a dedicated non-production test account in your test server database (e.g. MariaDB/MySQL `login` table) with at least one test character and some skill points / learned active skill (such as Novice `First Aid` or Swordman `Bash`).
+1. [Compatibility target and status](#1-compatibility-target-and-status)
+2. [Run the rAthena test server](#2-run-the-rathena-test-server)
+3. [Configure the client endpoint](#3-configure-the-client-endpoint)
+4. [Install Godot and the Android tools](#4-install-godot-and-the-android-tools)
+5. [Run the automated tests](#5-run-the-automated-tests)
+6. [Export (build) the APK](#6-export-build-the-apk)
+7. [Install the APK on a phone](#7-install-the-apk-on-a-phone)
+8. [Troubleshooting "App not installed"](#8-troubleshooting-app-not-installed)
+9. [Device verification checklist](#9-device-verification-checklist)
+10. [Asset import (offline)](#10-asset-import-offline)
+11. [Architecture](#11-architecture)
 
 ---
 
-### Step 2: Configure the Godot Client (`config/local_server.cfg`)
+## 1. Compatibility target and status
 
-1. Copy `config/server_profile.example.cfg` to `config/local_server.cfg` (already git-ignored in `.gitignore`):
-   ```powershell
-   Copy-Item "config\server_profile.example.cfg" "config\local_server.cfg"
-   ```
-2. Edit `config/local_server.cfg` with your server details (**never** put real production credentials in this file):
-   ```ini
-   [server]
-   host = "192.168.1.50"   ; Private LAN/VPN IP of your test rAthena login server
-   login_port = 6900
+| Item | Value |
+|---|---|
+| rAthena revision the packet tables were derived from | `1c3305835acb7387463b9e1395c2b58082bc8a1b` (upstream clone in `./rathena`, git-ignored) |
+| `PACKETVER` | `20211103` (upstream default in `src/config/packets.hpp`; rAthena treats it as `PACKETVER_RE_NUM`) |
+| Gameplay mode | Pre-renewal (`#define PRERE`), which is a separate setting from `PACKETVER` |
+| Packet obfuscation | Off for `PACKETVER > 20180307` unless your server defines custom `PACKET_OBFUSCATION_KEY1..3` |
 
-   [protocol]
-   profile_name = "rathena_20211103_prere"
-   pinned_rathena_revision = "1c3305835acb7387463b9e1395c2b58082bc8a1b"
-   effective_packetver = 20211103
-   is_pre_renewal = true
-   verified = true
-   client_version_field = 55
-   client_type = 0
+> **These values describe the upstream clone, not yet your server.** Before you rely on them, record your
+> test server's own `git rev-parse HEAD`, its `PACKETVER` and its `PRERE` setting (section 2.2), and update
+> `config/local_server.cfg` to match. If they differ from the table, the packet tables in
+> `scripts/protocol/protocol_profile.gd` must be checked again for that version.
 
-   [obfuscation]
-   enabled = false
-   key0 = 0
-   key1 = 0
-   key2 = 0
-   obfuscate_first_map_packet = true
-   ```
-3. **If your server uses a different `PACKETVER` (not `20211103` or `20180620`)**:
-   - Inspect `rathena/src/common/packets.hpp`, `rathena/src/map/packets.hpp`, `rathena/src/map/packets_struct.hpp`, and `rathena/src/map/clif_shuffle.hpp` for your exact `PACKETVER`.
-   - Update or add a factory in `scripts/protocol/protocol_profile.gd` matching your `CZ_ENTER`, `CZ_REQUEST_MOVE`, `CZ_USE_SKILL`, `CZ_USE_SKILL_TOGROUND`, `ZC_ACCEPT_ENTER`, `CHARACTER_INFO` stride, `ZC_SKILLINFO_LIST`, `ZC_SKILLINFO_UPDATE`, and `ZC_ACK_TOUSESKILL` sizes/opcodes.
-
-> **Security Note**: Raw TCP (`TcpTransport`) and RO packet obfuscation are strictly for **private LAN/VPN development testing**. Wrap `ClientTransport` with TLS (`StreamPeerTLS` / reverse TLS proxy) before any public release. Never log passwords or session tokens.
+**What has been verified so far:** the source, scenes and synthetic-fixture tests exist. Headless test runs,
+APK export, a live server connection and the physical-device checklist (section 9) have **not** been
+confirmed yet. Update this line as each one passes.
 
 ---
 
-### Step 3: Install Godot 4 & Android Build Tools
+## 2. Run the rAthena test server
 
-1. **Godot 4.3+ (Standard, GDScript)**:
-   - Download Godot 4.3+ Standard (not .NET unless desired) and add `godot` to your `PATH`.
-   - Open the project in Godot and install Android Export Templates via **Editor -> Manage Export Templates -> Download and Install**.
-2. **Java & Android SDK**:
-   - OpenJDK 17 (`C:\Program Files\Android\openjdk` if Android Studio is installed).
-   - Android SDK (`platform-tools` / `adb`, `build-tools`, Android API 34) via Android Studio SDK Manager or `sdkmanager`.
-   - In Godot **Editor -> Editor Settings -> Export -> Android**, set:
-     - **Java SDK Path**
-     - **Android SDK Path** (e.g. `%LOCALAPPDATA%\Android\Sdk`)
-     - **Debug Keystore** (auto-generated via Android Studio or `keytool -genkey -v -keystore debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000`)
+Use a **separate test server** on your PC or LAN, not production. Nothing below requires weakening
+password checks.
 
----
+### 2.1 Prerequisites
 
-### Step 4: Run Automated Tests (Headless Godot 4)
-
-All tests use synthetic fixtures and `MockTransport` (zero real credentials):
+- **Windows:** Visual Studio 2022 (workload "Desktop development with C++"), Git, and MariaDB 10.x or MySQL 8.
+- **Linux:** `git cmake make gcc g++ zlib1g-dev libmariadb-dev libpcre3-dev` (or your distro's equivalents) and MariaDB.
 
 ```powershell
-godot --headless --path "c:\Users\villa\Desktop\ROPS Mobile" --script res://tests/run_tests.gd
+git clone https://github.com/rathena/rathena.git rathena
+cd rathena
+git rev-parse HEAD        # record this value; it is your pinned revision
 ```
 
-Expected coverage:
-- `GridCoords` world/grid conversions, 3-byte `PosDir`, and 6-byte `MoveData` bit-packing
-- `PacketBuffer` fragmented 1-byte reads, combined packet bursts, invalid variable-length rejection, and unknown opcode safety
-- `PacketObfuscation` 32-bit unsigned LCG progression and first-packet exemption
-- Packet encoders/decoders and full Login -> Char -> Map -> Move (`ZC_STOPMOVE` reconciliation) -> Skill list / upgrade / cast / rejection -> Pause/Resume `RECONNECT_REQUIRED` transitions for both `20211103` and `20180620`.
+### 2.2 Set pre-renewal and the packet version
+
+Edit `rathena/src/custom/defines_pre.hpp` and add:
+
+```cpp
+#define PRERE
+#define PACKETVER 20211103
+```
+
+If you already have a working Windows client for this server, use **its** `PACKETVER` here instead and tell
+the client the same value in section 3. Do not change these on a production server.
+
+### 2.3 Create the database
+
+```sql
+CREATE DATABASE ragnarok;
+CREATE USER 'ragnarok'@'localhost' IDENTIFIED BY 'choose-a-db-password';
+GRANT ALL PRIVILEGES ON ragnarok.* TO 'ragnarok'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+Then import the schema, from the `rathena` folder:
+
+```powershell
+mysql -u ragnarok -p ragnarok < sql-files/main.sql
+mysql -u ragnarok -p ragnarok < sql-files/logs.sql
+```
+
+### 2.4 Configure the servers
+
+Settings go in `rathena/conf/import/*.txt` (copied from `conf/import-tmpl` during the first build; create the
+folder by copying `import-tmpl` if it does not exist yet). Keep the stock `conf/*.conf` files unchanged.
+
+`conf/import/inter_conf.txt`:
+
+```
+login_server_id: ragnarok
+login_server_pw: choose-a-db-password
+login_server_db: ragnarok
+char_server_id: ragnarok
+char_server_pw: choose-a-db-password
+char_server_db: ragnarok
+map_server_id: ragnarok
+map_server_pw: choose-a-db-password
+map_server_db: ragnarok
+log_db_id: ragnarok
+log_db_pw: choose-a-db-password
+log_db_db: ragnarok
+```
+
+`conf/import/char_conf.txt` and `conf/import/map_conf.txt` (the same `userid`/`passwd` in both):
+
+```
+userid: choose-a-server-user
+passwd: choose-a-server-password
+```
+
+Set the same pair on the inter-server account in the database (it ships as `s1`/`p1`; change it):
+
+```sql
+UPDATE login SET userid='choose-a-server-user', user_pass='choose-a-server-password' WHERE account_id = 1;
+```
+
+**LAN addresses (required for a phone).** On a phone, `127.0.0.1` is the phone itself. Put your PC's LAN IP
+(for example `192.168.1.50`) in:
+
+- `conf/import/char_conf.txt`: `char_ip: 192.168.1.50`
+- `conf/import/map_conf.txt`: `map_ip: 192.168.1.50` and `char_ip: 192.168.1.50`
+
+The char server sends `char_ip` to the client in the login reply, and the map server's `map_ip` is sent at
+character select, so the phone connects to whatever these say.
+
+### 2.5 Build
+
+**Windows:** open `rathena/rAthena.sln` in Visual Studio, choose **Release / x64**, then **Build → Build Solution**.
+This produces `login-server.exe`, `char-server.exe` and `map-server.exe` in the `rathena` folder.
+
+**Linux:**
+
+```bash
+./configure --enable-prere=yes --enable-packetver=20211103
+make clean server
+```
+
+### 2.6 Start the servers
+
+**Windows:** start `login-server.exe`, then `char-server.exe`, then `map-server.exe` (each in its own window),
+or run `runserver.bat` from the `rathena` folder if your checkout has it there (upstream keeps it in `tools/`).
+
+**Linux:**
+
+```bash
+./athena-start start
+```
+
+Wait for the map server to print that it is connected to the char server. Allow inbound TCP **6900** (login),
+**6121** (char) and **5121** (map) in your PC's firewall for the private network only.
+
+### 2.7 Create a test account and character
+
+```sql
+INSERT INTO login (userid, user_pass, sex, email) VALUES ('mobiletest', 'choose-a-test-password', 'M', 'test@localhost');
+```
+
+The app does not create characters yet: log in once with your working Windows client and create a
+character on this account (a Novice with First Aid, or a Swordman with Bash, is enough for the skill test).
+
+**PIN codes:** `pincode_enabled` is on by default. The app does not have a PIN screen yet, so use a test
+account that has **no PIN set**. If a PIN is set on the account, the char server disconnects the app when it
+selects a character.
 
 ---
 
-### Step 5: Export & Install Test APK on Android
+## 3. Configure the client endpoint
 
-1. Export via Godot UI (**Project -> Export -> Android -> Export Project**) or CLI:
+Two ways, both private-network only:
+
+1. **In the app:** on the login screen open **Settings** and enter the PC's LAN IP and port `6900`.
+   This is saved on the phone (host, port and username only; passwords are never saved).
+2. **Baked into the APK:** copy `config/server_profile.example.cfg` to `config/local_server.cfg` and edit it.
+   This file is git-ignored and is included in the APK by the export preset (`include_filter`).
+
+```ini
+[server]
+host = "192.168.1.50"
+login_port = 6900
+
+[protocol]
+profile_name = "rathena_20211103_prere"
+pinned_rathena_revision = "<your git rev-parse HEAD from 2.1>"
+effective_packetver = 20211103
+is_pre_renewal = true
+verified = false          ; set true only after section 9 passes on a device
+client_version_field = 55
+client_type = 0
+
+[obfuscation]
+enabled = false
+key0 = 0
+key1 = 0
+key2 = 0
+obfuscate_first_map_packet = true
+```
+
+Never put real or production credentials in this file.
+
+> **Security:** raw TCP and RO packet obfuscation are for private LAN/VPN testing only. Obfuscation is not
+> encryption. Wrap `ClientTransport` with TLS before any public release.
+
+---
+
+## 4. Install Godot and the Android tools
+
+1. **Godot 4.3 or newer, Standard build** (not .NET). Put `godot` on your `PATH` (on Windows, the
+   `Godot_v4.x-stable_win64_console.exe` file is the one to use from a terminal).
+2. **Export templates:** in Godot, **Editor → Manage Export Templates → Download and Install**. The templates
+   must be the same version as the editor.
+3. **Java:** OpenJDK 17.
+4. **Android SDK:** install Android Studio, then in **SDK Manager** install *Android SDK Platform-Tools*,
+   *Android SDK Build-Tools 34*, *Android SDK Platform 34* and *Android SDK Command-line Tools*.
+5. **Debug keystore.** If you do not already have `debug.keystore` (Android Studio creates one in
+   `%USERPROFILE%\.android\`), create it:
+
    ```powershell
-   New-Item -ItemType Directory -Force -Path "build" | Out-Null
-   godot --headless --path "c:\Users\villa\Desktop\ROPS Mobile" --export-debug "Android" "build/rops-mobile-test.apk"
+   keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
    ```
-2. Enable **Developer Options -> USB Debugging** on your Android phone, connect via USB, and install:
-   ```powershell
-   adb devices
-   adb install -r "build\rops-mobile-test.apk"
-   ```
-3. Verify the end-to-end checklist on the physical phone:
-   - Install -> Log in with test account -> Select existing character -> Enter map -> Confirm map name & spawn coordinates in HUD
-   - Tap ground to move -> Confirm movement and UI tap isolation (tapping HUD/hotbar does not move character)
-   - Open **Skills** -> Tap to inspect a skill -> **Assign to Hotbar** -> Cast from hotbar or Skills panel -> Confirm server result or rejection message
-   - Switch away from the app and return -> Confirm session either resumes cleanly via `CZ_REQUEST_TIME` or prompts **Connection Interrupted / Reconnect**
+
+6. In Godot, **Editor → Editor Settings → Export → Android**, set:
+   - **Java SDK Path** (e.g. `C:\Program Files\Android\Android Studio\jbr`)
+   - **Android SDK Path** (e.g. `%LOCALAPPDATA%\Android\Sdk`)
+   - **Debug Keystore** = path to `debug.keystore`, **Debug Keystore User** = `androiddebugkey`,
+     **Debug Keystore Pass** = `android`
 
 ---
 
-### Step 6: Where to Place Ragnarok Online Files (Offline Asset Import)
+## 5. Run the automated tests
 
-This client does **not** bundle `.grf` archives or include a runtime GRF loader:
+The tests use synthetic fixtures and `MockTransport` (no real credentials):
 
-- **Raw RO client files / GRFs (never bundled into APK)**: place `data.grf`, `rdata.grf`, or extracted `.gnd`/`.rsm`/`.gat`/`.rsw`/`.spr`/`.act`/`.bmp`/`.tga` files inside `raw_assets/`. That folder has a `.gdignore` file and is listed in `.gitignore` so Godot never imports or exports it and Git never commits it.
-- **Converted 3D Maps**: convert your authorized `.gnd` + `.rsm` + textures offline (e.g. via Blender / BrowEdit export to `.glb` with embedded PNG textures) into `assets/maps/<map_name>.glb`, aligned to `1.0` Godot unit = `1` RO cell (`GridCoords.CELL_SIZE`).
-- **Converted 2D Character Sprites**: export authorized `.spr` + `.act` frames offline into an orthographic PNG sprite sheet (`4x3` or `8xN` frames) under `assets/sprites/` and assign it to `SpriteActor`'s `Sprite3D` texture with `Nearest` filtering.
-- **Skill / UI Icons**: place converted PNG icons under `assets/icons/`.
+```powershell
+godot --headless --path . --script res://tests/run_tests.gd
+```
+
+Run it from the project folder. Coverage: grid/world conversion and position bit-packing; packet framing
+with 1-byte fragments, combined bursts, invalid variable lengths and unknown IDs; obfuscation; packet encoders
+and decoders; and the login → char → map → move → skill list/upgrade/cast/reject → pause/resume transitions.
 
 ---
 
-## Architecture Summary
+## 6. Export (build) the APK
 
-- **`scripts/network/`**: `ClientTransport` interface and `TcpTransport` (`StreamPeerTCP` wrapper). Zero packet or UI logic.
-- **`scripts/protocol/`**: `ByteReader`, `ByteWriter`, `PacketBuffer`, `PacketObfuscation`, `ProtocolProfile`, `RAthenaPackets`.
-- **`scripts/world/grid_coords.gd`**: single shared RO cell `(gx, gy)` <-> Godot 3D world `(wx, 0, wz)` module and bit-packers.
-- **`scripts/session/`**: `GameSession` state machine + `SkillCatalog` metadata.
-- **`scripts/world/` & `scenes/world/`**: `GameWorld`, `CameraRig`, `SpriteActor` (billboarded 2D sprite + procedural fallback sheet).
-- **`scripts/ui/` & `scenes/ui/`**: `LoginScreen`, `CharSelectScreen`, `GameHUD` (compact stats + 6-slot touch hotbar + reconnect modal), `SkillsPanel`.
+The `build/` folder is git-ignored, so the APK is never in the repository: you build it locally.
+
+**From the Godot editor:**
+
+1. Open the project, then **Project → Export…** and select the **Android** preset.
+2. If the dialog shows red errors at the bottom (missing templates, SDK path or keystore), fix those first
+   (section 4).
+3. Click **Export Project…**, keep the file name `build/rops-mobile-test.apk`, and **tick "Export With Debug"**.
+   Click **Save**.
+
+**From a terminal** (same result):
+
+```powershell
+New-Item -ItemType Directory -Force -Path build | Out-Null
+godot --headless --path . --export-debug "Android" build/rops-mobile-test.apk
+```
+
+Use `--export-debug`, not `--export-release`: a release export needs your own release keystore, and an
+APK with no valid signature will not install.
+
+**Check the APK before copying it to the phone** (Build-Tools are in `%LOCALAPPDATA%\Android\Sdk\build-tools\34.0.0\`):
+
+```powershell
+apksigner verify --print-certs build\rops-mobile-test.apk
+aapt dump badging build\rops-mobile-test.apk | findstr /C:"package:" /C:"native-code" /C:"sdkVersion"
+```
+
+`apksigner` must report a signer, and `native-code` must list your phone's ABI (`arm64-v8a` for almost all
+phones; `armeabi-v7a` for older 32-bit ones). The preset includes both.
+
+---
+
+## 7. Install the APK on a phone
+
+**With USB (recommended, shows real error messages):**
+
+1. On the phone: **Settings → About phone →** tap **Build number** 7 times, then
+   **Settings → Developer options → USB debugging** on.
+2. Connect the cable, accept the "Allow USB debugging" prompt on the phone, then:
+
+```powershell
+adb devices
+adb install -r build\rops-mobile-test.apk
+```
+
+**Without USB:** copy `build/rops-mobile-test.apk` to the phone (cable as a file transfer, or a cloud drive),
+open it in the **Files** app, and allow **Install unknown apps** for that app when asked.
+
+---
+
+## 8. Troubleshooting "App not installed"
+
+"App not installed" / "package appears to be invalid" means Android rejected the file. Run
+`adb install -r build\rops-mobile-test.apk` to see the exact reason, then match it below.
+
+| `adb` message | Cause | Fix |
+|---|---|---|
+| `INSTALL_PARSE_FAILED_NO_CERTIFICATES` or `apksigner` finds no signer | APK is unsigned (release export without a release keystore, or no debug keystore configured) | Set the debug keystore (section 4, step 5–6) and export with **Export With Debug** |
+| `INSTALL_FAILED_NO_MATCHING_ABIS` | APK has no native library for the phone's CPU | Keep `arm64-v8a` and `armeabi-v7a` ticked in the Android preset, re-export |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` / "conflicts with an existing package" | An older build with a different signature is installed | `adb uninstall com.rops.mobile`, then install again |
+| `INSTALL_FAILED_OLDER_SDK` | Phone is older than Android 7.0 (API 24) | Use a newer phone |
+| `INSTALL_PARSE_FAILED_NOT_APK` / `Failed to parse` / size is much smaller than on the PC | File is incomplete or was changed during transfer (chat apps, partial download), or you copied the `.pck`/`.aab` instead | Copy the `.apk` again over USB, or use `adb install` |
+| Export template version error in Godot | Templates do not match the editor version | Reinstall templates via **Manage Export Templates** |
+
+---
+
+## 9. Device verification checklist
+
+On a physical Android phone, with the test server running:
+
+1. Install → log in with the test account → the real character list appears.
+2. Select the existing character → map name and spawn coordinates appear.
+3. Tap the ground → the character walks only after the server confirms; tapping HUD buttons does not move it.
+4. Open **Skills** → tap a skill → **Assign to Hotbar** → cast it → the server's result (or its rejection,
+   e.g. not enough SP) is shown.
+5. Switch away from the app and back → the session resumes, or a **Reconnect** prompt appears.
+
+Record which steps ran on a real phone, which only in an emulator, and which are unverified.
+
+---
+
+## 10. Asset import (offline)
+
+The client does not bundle `.grf` archives or include a runtime GRF loader. Use only assets you are
+authorized to use; the built-in procedural placeholders work without any.
+
+- **Raw client files / GRFs (never bundled):** put `data.grf` or extracted `.gnd`/`.rsw`/`.gat`/`.rsm`/`.spr`/`.act`
+  files in `raw_assets/`. It has a `.gdignore` (Godot ignores it) and is git-ignored.
+- **3D map:** convert `.gnd` + `.rsm` + textures offline (e.g. BrowEdit or a Blender importer → `.glb` with PNG
+  textures) into `assets/maps/<map_name>.glb`, scaled so 1 Godot unit = 1 RO cell (`GridCoords.CELL_SIZE`).
+- **Character sprites:** export `.spr` + `.act` frames offline into a PNG sprite sheet under `assets/sprites/`
+  and assign it to `SpriteActor`'s `Sprite3D` with **Nearest** filtering.
+- **Skill / UI icons:** PNGs under `assets/icons/`.
+
+---
+
+## 11. Architecture
+
+- **`scripts/network/`**: `ClientTransport` interface and `TcpTransport` (`StreamPeerTCP`). No packet or UI logic.
+- **`scripts/protocol/`**: `ByteReader`, `ByteWriter`, `PacketBuffer` (stream framing), `PacketObfuscation`,
+  `ProtocolProfile` (opcodes and lengths for the pinned version), `RAthenaPackets` (encoders/decoders).
+- **`scripts/world/grid_coords.gd`**: the one place that converts RO cells `(gx, gy)` to Godot world `(wx, 0, wz)`.
+- **`scripts/session/`**: `GameSession` state machine and `SkillCatalog` metadata.
+- **`scripts/world/`, `scenes/world/`**: `GameWorld`, `CameraRig`, `SpriteActor`.
+- **`scripts/ui/`, `scenes/ui/`**: `LoginScreen`, `CharSelectScreen`, `GameHUD` (stats, hotbar, reconnect prompt), `SkillsPanel`.

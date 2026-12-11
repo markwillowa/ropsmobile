@@ -222,10 +222,10 @@ static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 	p.register_ignored_packet(0x090F, -1)  # ZC_NOTIFY_NEWENTRY10
 	p.register_ignored_packet(0x09FF, -1)  # ZC_NOTIFY_STANDENTRY11
 	p.register_ignored_packet(0x09FD, -1)  # ZC_NOTIFY_MOVEENTRY11
-	p.register_ignored_packet(0x0B08, -1)  # ZC_ITEM_PICKUP_ACK / inventory
-	p.register_ignored_packet(0x0B09, -1)  # ZC_INVENTORY_START
-	p.register_ignored_packet(0x0B0A, -1)  # ZC_INVENTORY_END
-	p.register_ignored_packet(0x0B0B, -1)  # ZC_INVENTORY_LIST
+	p.register_ignored_packet(0x0B08, -1)  # ZC_INVENTORY_START
+	p.register_ignored_packet(0x0B09, -1)  # inventory item list (variable)
+	p.register_ignored_packet(0x0B0A, -1)  # equipment item list (variable)
+	p.register_ignored_packet(0x0B0B, 4)   # ZC_INVENTORY_END: fixed 4 bytes (type, invType, flag), packets_struct.hpp
 	p.register_ignored_packet(0x0ACB, 12)  # ZC_LONGLONGPAR_CHANGE
 	p.register_ignored_packet(0x0ADE, 6)   # ZC_REPUTE / misc
 	p.register_ignored_packet(0x0B1D, 2)   # ZC_PING_LIVE
