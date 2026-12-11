@@ -373,26 +373,75 @@ use. The built-in procedural placeholders work without any.
 | 3 | Maps: `.gat` → walkability grid, `.gnd` + `.rsw` + `.rsm` → `.glb` (1 unit = 1 cell, `GridCoords.CELL_SIZE`) | Planned |
 | 4 | HTTP `manifest.json` on the server + `AssetCache` in the app, with placeholders as fallback | Planned |
 
-### 10.1 Run step 1 on the server
+### 10.1 Where the kRO client lives
 
-`assetgen` needs Python 3.8+ and nothing else. Copy `tools/assetgen/` to the server (or clone the repo there)
-and point it at the folder that holds `data.ini`:
+On the EC2 server, the client goes in the repo's `raw_assets/` folder, laid out like a Windows install:
 
-```bash
-python3 tools/assetgen/assetgen.py info --client /path/to/kRO
-python3 tools/assetgen/assetgen.py extract --client /path/to/kRO --grep "data\\prontera." --out /tmp/prontera
+```text
+raw_assets/
+├── data/        loose files; these override the GRFs
+├── data.ini     GRF order
+└── data.grf
 ```
 
+`raw_assets/` has a `.gdignore` (Godot never imports it, so it never reaches the APK) and is git-ignored, as are
+`*.grf` and `*.gpf` everywhere. The client files are never committed. Copy them onto the server yourself. On
+this repo's other checkouts (for example a developer Mac), `raw_assets/` stays empty.
+
+### 10.2 Run step 1 on the EC2 server
+
+`assetgen` needs Python 3.8 or newer and nothing else. All commands run from the repo root on the server.
+
+1. Update the repo and check Python:
+
+   ```bash
+   git pull
+   python3 --version
+   ```
+
+2. Get an overview of the client:
+
+   ```bash
+   python3 tools/assetgen/assetgen.py info --client raw_assets
+   ```
+
+   It prints the GRF order from `data.ini`, the number of loose files in `data/`, each GRF's version, file count
+   and encryption flags, and the most common file types. Check two things:
+
+   - **`<-- MISSING`** next to a GRF name: `data.ini` lists a GRF (often `rdata.grf`) that isn't in
+     `raw_assets/`. The tool carries on with what's there. Fine as long as the files you need are in
+     `data.grf` or `data/`.
+   - **`version 0x200`** on the `data.grf` line: supported. If the tool stops with
+     `GRF version 0x... is not supported yet` instead, print the header and report the version:
+
+     ```bash
+     python3 tools/assetgen/assetgen.py header raw_assets/data.grf
+     ```
+
+3. Try reading real files, one map and the novice sprites:
+
+   ```bash
+   python3 tools/assetgen/assetgen.py list --client raw_assets --grep "data\\prontera." --limit 20
+   python3 tools/assetgen/assetgen.py extract --client raw_assets --grep "data\\prontera." --out /tmp/assetgen_test
+   python3 tools/assetgen/assetgen.py list --client raw_assets --ext spr,act --grep 초보자 --limit 20
+   ```
+
+   `extract` writes the files under `/tmp/assetgen_test/data/...` with Korean names as UTF-8 and lists any that
+   fail as `FAILED <path>: <reason>`. It refuses to run without `--grep`, `--glob` or `--ext`, so it never
+   unpacks the whole client by accident.
+
+**When reporting a problem**, share the output of `info`, `header` and any `FAILED` or `error:` lines. They show
+only file names, sizes and flags, never file contents. Never share the SSH key, host or credentials.
+
 Files are looked up like the Windows client does: loose `data/` first, then the GRFs in `data.ini` `[Data]`
-order. Other GRF versions (0x1xx, 0x300) stop with an error naming the version. See `tools/assetgen/README.md`
-for every command and option.
+order (lowest number first), case-insensitive. Use `--no-data-folder` to read only the GRFs. See
+`tools/assetgen/README.md` for every command and option.
 
-### 10.2 Local folders
+### 10.3 Other local folders
 
-- **`raw_assets/`**: for local copies of client files. It has a `.gdignore` (Godot ignores it) and is
-  git-ignored, as are `*.grf` and `*.gpf` everywhere.
-- **`assets/maps/`, `assets/sprites/`, `assets/icons/`**: Godot-ready files you want built into the APK
-  (development only). Assign sprite sheets to `SpriteActor`'s `Sprite3D` with **Nearest** filtering.
+- **`assets/maps/`, `assets/sprites/`, `assets/icons/`**: Godot-ready files built into the APK (development
+  only, until step 4 downloads them instead). Assign sprite sheets to `SpriteActor`'s `Sprite3D` with
+  **Nearest** filtering.
 
 ---
 

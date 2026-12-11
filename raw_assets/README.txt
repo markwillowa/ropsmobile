@@ -1,11 +1,17 @@
-Place your raw, unbundled Ragnarok Online client files here for offline conversion
-(for example: data.grf, rdata.grf, extracted .gnd/.rsm/.gat/.rsw/.spr/.act/.bmp/.tga).
+Raw Ragnarok Online client files for the server-side asset pipeline (tools/assetgen).
 
-This folder has a `.gdignore` file and is listed in `.gitignore` so Godot will NOT
-scan or bundle raw GRF archives into the Android APK, and Git will not commit them.
+On the EC2 server, put the kRO client here, laid out like a Windows install:
 
-Export converted Godot-ready assets into:
-- `assets/maps/`    (.glb / .gltf + .png textures)
-- `assets/sprites/` (.png sprite sheets)
-- `assets/icons/`   (.png skill/UI icons)
-- `assets/audio/`   (.ogg / .wav optional)
+  raw_assets/data/      loose files (override the GRFs)
+  raw_assets/data.ini   GRF order
+  raw_assets/data.grf
+
+Then, from the repo root:
+
+  python3 tools/assetgen/assetgen.py info --client raw_assets
+
+Full instructions: README.md section 10 and tools/assetgen/README.md.
+
+This folder has a `.gdignore` file so Godot never imports it (nothing here reaches the
+APK), and everything except this file and .gdignore is git-ignored, as are *.grf and *.gpf.
+Never commit client files.

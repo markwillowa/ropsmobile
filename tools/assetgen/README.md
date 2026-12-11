@@ -10,18 +10,27 @@ then an HTTP manifest plus an `AssetCache` in the app.
 
 ## Running it on the EC2 server
 
-1. Get the tool onto the instance: `git pull` the repo there, or copy just this folder from your machine:
+The kRO client lives in the repo's `raw_assets/` folder on the EC2 server (git-ignored, never committed):
 
-   ```bash
-   scp -i <key.pem> -r tools/assetgen <user>@<ec2-host>:~/assetgen
-   ```
+```text
+raw_assets/
+├── data/        loose files; these override the GRFs
+├── data.ini     GRF order
+└── data.grf
+```
 
-2. Check `python3 --version` is 3.8 or newer.
-3. Run `info` against the folder that holds `data.ini` (commands below). If it stops with a version error,
-   run `header` on the GRFs and report the version it prints.
+From the repo root on the server:
 
-Everything `info`, `list` and `header` print is file names, sizes and flags, never file contents, so the
-output is safe to share when reporting a problem. Never share the SSH key or host details.
+1. `git pull`, and check `python3 --version` is 3.8 or newer.
+2. `python3 tools/assetgen/assetgen.py info --client raw_assets`
+   - `<-- MISSING` after a GRF name means `data.ini` lists a GRF that isn't in `raw_assets/`. The tool carries
+     on without it.
+   - If it stops with `GRF version 0x... is not supported yet`, run
+     `python3 tools/assetgen/assetgen.py header raw_assets/data.grf` and report the version.
+3. Read a few real files (commands under Usage).
+
+`info`, `list` and `header` print only file names, sizes and flags, never file contents, so their output is safe
+to share when reporting a problem. Never share the SSH key, host or credentials.
 
 ## How files are found
 
@@ -33,17 +42,29 @@ Same order as the Windows client:
 Paths are case-insensitive with backslashes. Korean names are CP949 in the GRFs and are
 written out as UTF-8 by `extract`.
 
-## Usage (on the server)
+## Usage
+
+Run from the repo root. `--client` is the folder that holds `data.ini` (`raw_assets` on the server).
+
+| Command | What it does |
+|---|---|
+| `info --client raw_assets` | GRF order, missing GRFs, loose file count, each GRF's version, file count, encryption flags, common file types |
+| `list --client raw_assets [filters]` | size, source (`data/` or GRF name) and path of each matching file |
+| `extract --client raw_assets --out DIR filters` | writes matching files under `DIR/data/...`; needs at least one filter |
+| `header FILE.grf ...` | raw GRF header (version, file count), works for any version |
+
+Filters: `--grep TEXT` (path substring, case-insensitive), `--glob PATTERN` (e.g. `"data\\sprite\\*.spr"`),
+`--ext spr,act`, `--limit N`. Other options: `--data-ini NAME` (default `data.ini`), `--no-data-folder`.
 
 ```bash
-python3 assetgen.py info    --client /path/to/kRO
-python3 assetgen.py list    --client /path/to/kRO --grep prontera --limit 50
-python3 assetgen.py extract --client /path/to/kRO --grep "data\\prontera." --out /tmp/prontera
-python3 assetgen.py header  /path/to/kRO/*.grf      # raw header, works for any GRF version
+python3 tools/assetgen/assetgen.py info    --client raw_assets
+python3 tools/assetgen/assetgen.py list    --client raw_assets --grep "data\\prontera." --limit 20
+python3 tools/assetgen/assetgen.py extract --client raw_assets --grep "data\\prontera." --out /tmp/assetgen_test
+python3 tools/assetgen/assetgen.py list    --client raw_assets --ext spr,act --grep 초보자 --limit 20
+python3 tools/assetgen/assetgen.py header  raw_assets/data.grf
 ```
 
-`info` prints the GRF order, each GRF's version, file count and encryption flags, and the
-file types it finds. Run it first.
+`extract` reports each file it can't read as `FAILED <path>: <reason>` and exits with status 1 if any failed.
 
 ## Supported
 
