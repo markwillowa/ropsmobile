@@ -1,4 +1,4 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="PackedScene" path="res://scenes/world/game_world.tscn" id="2_world"]
@@ -6,6 +6,7 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/char_select_screen.tscn" id="4_char"]
 [ext_resource type="PackedScene" path="res://scenes/ui/game_hud.tscn" id="5_hud"]
 [ext_resource type="PackedScene" path="res://scenes/ui/skills_panel.tscn" id="6_skills"]
+[ext_resource type="Script" path="res://scripts/ui/game_menu.gd" id="7_menu"]
 
 [node name="Main" type="Node"]
 script = ExtResource("1_main")
@@ -21,6 +22,16 @@ visible = false
 
 [node name="GameHUD" parent="UILayer" instance=ExtResource("5_hud")]
 visible = false
+
+[node name="GameMenu" type="Control" parent="UILayer"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("7_menu")
 
 [node name="SkillsPanel" parent="UILayer" instance=ExtResource("6_skills")]
 visible = false

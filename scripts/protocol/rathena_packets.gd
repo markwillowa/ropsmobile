@@ -14,6 +14,15 @@ const SP_MAXSP := 8
 const SP_STATUSPOINT := 9
 const SP_BASELEVEL := 11
 const SP_SKILLPOINT := 12
+const SP_STR := 13
+const SP_AGI := 14
+const SP_VIT := 15
+const SP_INT := 16
+const SP_DEX := 17
+const SP_LUK := 18
+const SP_ZENY := 20
+const SP_NEXTBASEEXP := 22
+const SP_NEXTJOBEXP := 23
 const SP_JOBLEVEL := 55
 
 
@@ -371,7 +380,52 @@ static func decode_zc_status(pkt: PackedByteArray) -> Dictionary:
 		"int": int_base + int_plus,
 		"dex": dex_base + dex_plus,
 		"luk": luk_base + luk_plus,
+		"str_base": str_base, "str_plus": str_plus,
+		"agi_base": agi_base, "agi_plus": agi_plus,
+		"vit_base": vit_base, "vit_plus": vit_plus,
+		"int_base": int_base, "int_plus": int_plus,
+		"dex_base": dex_base, "dex_plus": dex_plus,
+		"luk_base": luk_base, "luk_plus": luk_plus,
 	}
+
+
+## Maps SP_STR..SP_LUK to the stat key used in GameSession.player_stats ("" if not a base stat).
+static func stat_key_for_sp(sp_id: int) -> String:
+	match sp_id:
+		SP_STR: return "str"
+		SP_AGI: return "agi"
+		SP_VIT: return "vit"
+		SP_INT: return "int"
+		SP_DEX: return "dex"
+		SP_LUK: return "luk"
+	return ""
+
+
+## 0x00BB <status id>.W <amount>.B (CZ_STATUS_CHANGE); rAthena clif_parse_StatusUp.
+static func encode_cz_status_change(profile: ProtocolProfile, sp_id: int, amount: int = 1) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_STATUS_CHANGE"))
+	w.write_u16(sp_id)
+	w.write_u8(clampi(amount, 1, 255))
+	return w.to_bytes()
+
+
+## 0x00BC <status id>.W <result>.B <value>.B (ZC_STATUS_CHANGE_ACK).
+static func decode_zc_status_change_ack(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var sp_id := r.read_u16()
+	var ok := r.read_u8()
+	var value := r.read_u8()
+	return {"ok": not r.has_error(), "sp_id": sp_id, "success": ok == 1, "value": value}
+
+
+## 0x0141 <status id>.L <base status>.L <plus status>.L (ZC_COUPLESTATUS).
+static func decode_zc_couplestatus(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var sp_id := r.read_u32()
+	var base := r.read_i32()
+	var plus := r.read_i32()
+	return {"ok": not r.has_error(), "sp_id": sp_id, "base": base, "plus": plus}
 
 
 static func decode_zc_skillinfo_list(pkt: PackedByteArray) -> Dictionary:
@@ -573,3 +627,168 @@ static func describe_skill_failure(cause: int, btype: int = 0) -> String:
 		9: return "Overweight (90%+)."
 		10: return "Skill failed (type %d)." % btype
 		_: return "Skill cast rejected (cause=%d, type=%d)." % [cause, btype]
+
+
+# ---------------------------------------------------------------- inventory
+# Layouts from rAthena src/map/packets_struct.hpp for PACKETVER_RE_NUM >= 20200723:
+# NORMALITEM_INFO is 34 bytes and EQUIPITEM_INFO is 68 bytes (32-bit item IDs and
+# card slots, 5 random options, refine + grade at the end). Indexes are client
+# indexes (server index + 2) and are sent back unchanged in requests.
+
+const NORMALITEM_INFO_SIZE := 34
+const EQUIPITEM_INFO_SIZE := 68
+
+
+static func _read_cards(r: ByteReader) -> Array[int]:
+	var cards: Array[int] = []
+	for i in range(4):
+		cards.append(r.read_u32())
+	return cards
+
+
+## 0x0B09 <len>.W <invType>.B { NORMALITEM_INFO }*
+static func decode_inventory_list_normal(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var pkt_len := r.read_u16()
+	var inv_type := r.read_u8()
+	var items: Array[Dictionary] = []
+	while not r.has_error() and r.position() + NORMALITEM_INFO_SIZE <= pkt_len:
+		var index := r.read_i16()
+		var item_id := r.read_u32()
+		var item_type := r.read_u8()
+		var amount := r.read_i16()
+		var _wear_state := r.read_u32()
+		var cards := _read_cards(r)
+		var _hire_expire := r.read_i32()
+		var flag := r.read_u8()
+		items.append({
+			"index": index, "item_id": item_id, "type": item_type, "amount": amount,
+			"equip_slot": 0, "location": 0, "equippable": false, "refine": 0,
+			"cards": cards, "identified": (flag & 1) != 0,
+		})
+	return {"ok": not r.has_error(), "inv_type": inv_type, "items": items}
+
+
+## 0x0B39 <len>.W <invType>.B { EQUIPITEM_INFO }*
+static func decode_inventory_list_equip(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var pkt_len := r.read_u16()
+	var inv_type := r.read_u8()
+	var items: Array[Dictionary] = []
+	while not r.has_error() and r.position() + EQUIPITEM_INFO_SIZE <= pkt_len:
+		var index := r.read_i16()
+		var item_id := r.read_u32()
+		var item_type := r.read_u8()
+		var location := r.read_u32()
+		var wear_state := r.read_u32()
+		var cards := _read_cards(r)
+		var _hire_expire := r.read_i32()
+		var _bind_on_equip := r.read_u16()
+		var _sprite := r.read_u16()
+		var _option_count := r.read_u8()
+		r.skip(5 * 5)  # ItemOptions[5]: index.W value.W param.B
+		var refine := r.read_u8()
+		var _grade := r.read_u8()
+		var flag := r.read_u8()
+		items.append({
+			"index": index, "item_id": item_id, "type": item_type, "amount": 1,
+			"equip_slot": wear_state, "location": location, "equippable": true, "refine": refine,
+			"cards": cards, "identified": (flag & 1) != 0,
+		})
+	return {"ok": not r.has_error(), "inv_type": inv_type, "items": items}
+
+
+## 0x0B41 ZC_ITEM_PICKUP_ACK (70 bytes): an item was added to the inventory.
+static func decode_zc_item_pickup_ack(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var index := r.read_u16()
+	var amount := r.read_u16()
+	var item_id := r.read_u32()
+	var identified := r.read_u8()
+	var _damaged := r.read_u8()
+	var cards := _read_cards(r)
+	var location := r.read_u32()
+	var item_type := r.read_u8()
+	var result := r.read_u8()
+	var _hire_expire := r.read_i32()
+	var _bind_on_equip := r.read_u16()
+	r.skip(5 * 5)
+	var _favorite := r.read_u8()
+	var _look := r.read_u16()
+	var refine := r.read_u8()
+	var _grade := r.read_u8()
+	return {
+		"ok": not r.has_error(), "result": result,
+		"item": {
+			"index": index, "item_id": item_id, "type": item_type, "amount": amount,
+			"equip_slot": 0, "location": location, "equippable": location != 0, "refine": refine,
+			"cards": cards, "identified": identified != 0,
+		},
+	}
+
+
+## 0x07FA ZC_DELETE_ITEM_FROM_BODY <deleteType>.W <index>.W <count>.W
+static func decode_zc_delete_item_from_body(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var reason := r.read_i16()
+	var index := r.read_u16()
+	var amount := r.read_i16()
+	return {"ok": not r.has_error(), "reason": reason, "index": index, "amount": amount}
+
+
+## 0x01C8 ZC_USE_ITEM_ACK <index>.W <itemId>.L <AID>.L <amount left>.W <result>.B
+static func decode_zc_use_item_ack(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var index := r.read_i16()
+	var item_id := r.read_u32()
+	var aid := r.read_u32()
+	var amount := r.read_i16()
+	var result := r.read_u8()
+	return {"ok": not r.has_error(), "index": index, "item_id": item_id, "aid": aid,
+		"amount": amount, "success": result == 1}
+
+
+## 0x0999 ZC_REQ_WEAR_EQUIP_ACK <index>.W <location>.L <sprite>.W <result>.B
+## result: 0 = ok, 1 = level too low, 2 = failed (rAthena clif_equipitemack_flag).
+static func decode_zc_req_wear_equip_ack(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var index := r.read_u16()
+	var location := r.read_u32()
+	var _sprite := r.read_u16()
+	var result := r.read_u8()
+	return {"ok": not r.has_error(), "index": index, "location": location, "result": result}
+
+
+## 0x099A ZC_REQ_TAKEOFF_EQUIP_ACK <index>.W <location>.L <flag>.B (0 = ok; inverted since 20110824)
+static func decode_zc_req_takeoff_equip_ack(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var index := r.read_u16()
+	var location := r.read_u32()
+	var flag := r.read_u8()
+	return {"ok": not r.has_error(), "index": index, "location": location, "success": flag == 0}
+
+
+## 0x0439 CZ_USE_ITEM <index>.W <AID>.L (clif_packetdb.hpp: parseable_packet(0x0439,8,clif_parse_UseItem,2,4))
+static func encode_cz_use_item(profile: ProtocolProfile, index: int, account_id: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_USE_ITEM"))
+	w.write_u16(index)
+	w.write_u32(account_id)
+	return w.to_bytes()
+
+
+## 0x0998 CZ_REQ_WEAR_EQUIP <index>.W <position>.L (packets.hpp PACKET_CZ_REQ_WEAR_EQUIP)
+static func encode_cz_req_wear_equip(profile: ProtocolProfile, index: int, location: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_REQ_WEAR_EQUIP"))
+	w.write_u16(index)
+	w.write_u32(location)
+	return w.to_bytes()
+
+
+## 0x00AB CZ_REQ_TAKEOFF_EQUIP <index>.W (clif_packetdb.hpp: parseable_packet(0x00ab,4,clif_parse_UnequipItem,2))
+static func encode_cz_req_takeoff_equip(profile: ProtocolProfile, index: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_REQ_TAKEOFF_EQUIP"))
+	w.write_u16(index)
+	return w.to_bytes()

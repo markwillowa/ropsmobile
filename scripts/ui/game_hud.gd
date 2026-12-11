@@ -4,6 +4,7 @@ extends Control
 ## radial skill hotbar arc, camera orbit/zoom controls, and reconnect modal.
 
 signal skills_pressed()
+signal menu_pressed()
 signal disconnect_pressed()
 signal reconnect_pressed()
 signal hotbar_skill_triggered(skill_id: int)
@@ -34,6 +35,7 @@ var _last_cell := Vector2i(156, 191)
 @onready var sp_label: Label = $TopLeftCluster/StatusCard/Margin/HBox/BarsCol/SPBar/SPLabel
 @onready var map_coord_label: Label = $TopLeftCluster/StatusCard/Margin/HBox/BarsCol/MapCoordLabel
 
+@onready var menu_button: Button = $MenuBar/MenuButton
 @onready var skills_button: Button = $MenuBar/SkillsButton
 @onready var cam_reset_button: Button = $MenuBar/CamResetButton
 @onready var disconnect_button: Button = $MenuBar/DisconnectButton
@@ -78,6 +80,7 @@ func _ready() -> void:
 	_apply_safe_area()
 	get_viewport().size_changed.connect(_apply_safe_area)
 
+	menu_button.pressed.connect(func(): menu_pressed.emit())
 	skills_button.pressed.connect(func(): skills_pressed.emit())
 	cam_reset_button.pressed.connect(func(): camera_reset_requested.emit())
 	disconnect_button.pressed.connect(func(): disconnect_pressed.emit())
@@ -331,6 +334,7 @@ func _apply_theme() -> void:
 	RopsTheme.style_progress_bar(hp_bar, RopsTheme.COL_HP_FILL)
 	RopsTheme.style_progress_bar(sp_bar, RopsTheme.COL_SP_FILL)
 
+	RopsTheme.style_hud_pill_button(menu_button)
 	RopsTheme.style_hud_pill_button(skills_button)
 	RopsTheme.style_hud_pill_button(cam_reset_button)
 	RopsTheme.style_hud_pill_button(disconnect_button)

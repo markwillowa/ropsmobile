@@ -176,6 +176,9 @@ static func create_rathena_20211103_pinned() -> ProtocolProfile:
 	p.register_packet("ZC_PAR_CHANGE", 0x00B0, 8)
 	p.register_packet("ZC_LONGPAR_CHANGE", 0x00B1, 8)
 	p.register_packet("ZC_STATUS", 0x00BD, 44)
+	p.register_packet("CZ_STATUS_CHANGE", 0x00BB, 5)       # clif_packetdb.hpp: parseable_packet(0x00bb,5,clif_parse_StatusUp,2,4)
+	p.register_packet("ZC_STATUS_CHANGE_ACK", 0x00BC, 6)   # packets_struct.hpp PACKET_ZC_STATUS_CHANGE_ACK
+	p.register_packet("ZC_COUPLESTATUS", 0x0141, 14)
 
 	# Skills & Hotbar (src/map/packets_struct.hpp)
 	p.register_packet("ZC_SKILLINFO_LIST", 0x0B32, -1)
@@ -190,6 +193,20 @@ static func create_rathena_20211103_pinned() -> ProtocolProfile:
 	p.register_packet("ZC_NOTIFY_SKILL", 0x0114, 31)
 	p.register_packet("ZC_NOTIFY_SKILL2", 0x01DE, 33)
 	p.register_packet("ZC_NOTIFY_GROUNDSKILL", 0x0117, 18)
+
+	# Inventory (packets_struct.hpp, PACKETVER_RE_NUM >= 20200723 layouts)
+	p.register_packet("ZC_INVENTORY_START", 0x0B08, -1)
+	p.register_packet("ZC_INVENTORY_ITEMLIST_NORMAL", 0x0B09, -1)
+	p.register_packet("ZC_INVENTORY_ITEMLIST_EQUIP", 0x0B39, -1)
+	p.register_packet("ZC_INVENTORY_END", 0x0B0B, 4)
+	p.register_packet("ZC_ITEM_PICKUP_ACK", 0x0B41, 70)
+	p.register_packet("ZC_DELETE_ITEM_FROM_BODY", 0x07FA, 8)
+	p.register_packet("ZC_USE_ITEM_ACK", 0x01C8, 15)
+	p.register_packet("ZC_REQ_WEAR_EQUIP_ACK", 0x0999, 11)
+	p.register_packet("ZC_REQ_TAKEOFF_EQUIP_ACK", 0x099A, 9)
+	p.register_packet("CZ_USE_ITEM", 0x0439, 8)
+	p.register_packet("CZ_REQ_WEAR_EQUIP", 0x0998, 8)
+	p.register_packet("CZ_REQ_TAKEOFF_EQUIP", 0x00AB, 4)
 
 	# Known non-gameplay server packets so stream framing never desyncs
 	_register_common_ignored_packets(p)
@@ -214,6 +231,9 @@ static func create_unverified_reference_20180620() -> ProtocolProfile:
 	p.register_packet("ZC_SKILLINFO_UPDATE", 0x010E, 11)
 	p.register_packet("ZC_ADD_SKILL", 0x0111, 39)
 	p.register_packet("ZC_ACK_TOUSESKILL", 0x0110, 10)
+	# Inventory decoders follow the 20211103 layouts; older item lists differ, so skip them.
+	for op in [0x0B08, 0x0B09, 0x0B39, 0x0B0B, 0x0B41, 0x07FA, 0x01C8, 0x0999, 0x099A]:
+		p.register_ignored_packet(op, int(p.packet_lengths.get(op, -1)))
 	return p
 
 
@@ -231,7 +251,6 @@ static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 	p.register_ignored_packet(0x099B, 8)   # ZC_MAPPROPERTY_R2
 	p.register_ignored_packet(0x01D6, 4)   # ZC_MAPPROPERTY
 	p.register_ignored_packet(0x00BE, 5)   # ZC_STATUS_CHANGE
-	p.register_ignored_packet(0x0141, 14)  # ZC_COUPLESTATUS
 	p.register_ignored_packet(0x013A, 4)   # ZC_ATTACK_RANGE
 	p.register_ignored_packet(0x00B6, 6)   # ZC_SPRITE_CHANGE
 	p.register_ignored_packet(0x01D7, 11)  # ZC_SPRITE_CHANGE2
@@ -241,10 +260,7 @@ static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 	p.register_ignored_packet(0x090F, -1)  # ZC_NOTIFY_NEWENTRY10
 	p.register_ignored_packet(0x09FF, -1)  # ZC_NOTIFY_STANDENTRY11
 	p.register_ignored_packet(0x09FD, -1)  # ZC_NOTIFY_MOVEENTRY11
-	p.register_ignored_packet(0x0B08, -1)  # ZC_INVENTORY_START
-	p.register_ignored_packet(0x0B09, -1)  # inventory item list (variable)
-	p.register_ignored_packet(0x0B0A, -1)  # equipment item list (variable)
-	p.register_ignored_packet(0x0B0B, 4)   # ZC_INVENTORY_END: fixed 4 bytes (type, invType, flag), packets_struct.hpp
+	p.register_ignored_packet(0x0B0A, -1)  # equipment item list before 20200723 (0x0B39 is decoded instead)
 	p.register_ignored_packet(0x0ACB, 12)  # ZC_LONGLONGPAR_CHANGE
 	p.register_ignored_packet(0x0ADE, 6)   # ZC_REPUTE / misc
 	p.register_ignored_packet(0x0B1D, 2)   # ZC_PING_LIVE

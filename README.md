@@ -439,6 +439,10 @@ order (lowest number first), case-insensitive. Use `--no-data-folder` to read on
 
 ### 10.3 Other local folders
 
+- **`assets/icon.svg`, `assets/app_icon/`**: the app icon, an original "R" crest drawn for this project (not
+  Gravity's Ragnarok artwork). The SVGs are the source. The Android launcher PNGs (`icon_192.png`, adaptive
+  `icon_foreground_432.png` + `icon_background_432.png`) are rendered from them; after editing an SVG, re-render
+  with any SVG renderer (for example headless Chrome) at those sizes.
 - **`assets/maps/`, `assets/sprites/`, `assets/icons/`**: Godot-ready files built into the APK (development
   only, until step 4 downloads them instead). Assign sprite sheets to `SpriteActor`'s `Sprite3D` with
   **Nearest** filtering.
@@ -455,4 +459,22 @@ order (lowest number first), case-insensitive. Use `--no-data-folder` to read on
 - **`scripts/world/grid_coords.gd`**: the one place that converts RO cells `(gx, gy)` to Godot world `(wx, 0, wz)`.
 - **`scripts/session/`**: `GameSession` state machine and `SkillCatalog` metadata.
 - **`scripts/world/`, `scenes/world/`**: `GameWorld`, `CameraRig`, `SpriteActor`.
-- **`scripts/ui/`, `scenes/ui/`**: `LoginScreen`, `CharSelectScreen`, `GameHUD` (stats, hotbar, reconnect prompt), `SkillsPanel`.
+- **`scripts/ui/`, `scenes/ui/`**: `LoginScreen`, `CharSelectScreen`, `GameHUD` (stats, hotbar, reconnect prompt), `SkillsPanel`, `GameMenu`.
+- **`scripts/ui/game_menu.gd`**: the HUD's **Menu** window, with tabs for Status, Equipment, Inventory, Skills (opens
+  `SkillsPanel`), Map, World, Party, Guild and Friends. What is live today:
+
+  | Tab | Server data | Actions |
+  |---|---|---|
+  | Status | `ZC_STATUS`, `ZC_COUPLESTATUS`, `ZC_STATUS_CHANGE_ACK`, `ZC_PAR_CHANGE` (points, zeny, EXP) | Raise stat (`CZ_STATUS_CHANGE`) |
+  | Skills | `ZC_SKILLINFO_*` | Level up, cast, assign to hotbar |
+  | Map | map size and position from map enter / move | none |
+  | World | current map name, drawn on a schematic town layout (not to scale) | none |
+  | Inventory, Equipment | `0x0B08`/`0x0B09`/`0x0B39`/`0x0B0B` item lists, pickup `0x0B41`, delete `0x07FA`, use/equip/unequip acks `0x01C8`/`0x0999`/`0x099A` (20211103 layouts only; the 20180620 reference profile skips them) | Use (`0x0439`), Equip (`0x0998`), Unequip (`0x00AB`); server errors show as a toast |
+  | Party, Guild, Friends | **not decoded yet** | none |
+
+  Item names come from `scripts/session/generated/item_names_pre_re.gd`, generated from rAthena's
+  `db/pre-re/item_db_*.yml` by `python3 tools/itemgen/generate_item_names.py --rathena rathena --out scripts/session/generated/item_names_pre_re.gd`.
+  Re-run it when the server's item DB changes. Custom items not in that DB show as `Item #<id>`.
+
+  `GameSession.party`, `guild` and `friends` and their `*_updated` signals are the hooks the windows
+  already read; decoding those packets fills them in without UI changes.

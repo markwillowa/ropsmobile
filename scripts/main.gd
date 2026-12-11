@@ -12,6 +12,7 @@ var _pending_ground_skill_id: int = 0
 @onready var char_select_screen: CharSelectScreen = $UILayer/CharSelectScreen
 @onready var game_hud: GameHUD = $UILayer/GameHUD
 @onready var skills_panel: SkillsPanel = $UILayer/SkillsPanel
+@onready var game_menu: GameMenu = $UILayer/GameMenu
 
 
 func _ready() -> void:
@@ -20,7 +21,7 @@ func _ready() -> void:
 	# rather than relying on it propagating from the window.
 	var rpg_theme := RopsTheme.build_global_theme()
 	get_window().theme = rpg_theme
-	for screen in [login_screen, char_select_screen, game_hud, skills_panel]:
+	for screen in [login_screen, char_select_screen, game_hud, skills_panel, game_menu]:
 		(screen as Control).theme = rpg_theme
 
 	var cfg_res := ProtocolProfile.load_with_config_file(LOCAL_CONFIG_PATH)
@@ -34,6 +35,7 @@ func _ready() -> void:
 
 	game_world.bind_session(session)
 	game_hud.bind_session(session)
+	game_menu.bind_session(session)
 
 	_connect_signals()
 
@@ -58,6 +60,13 @@ func _connect_signals() -> void:
 	char_select_screen.back_requested.connect(_on_back_to_login)
 
 	game_hud.skills_pressed.connect(_on_open_skills)
+	game_hud.menu_pressed.connect(func(): game_menu.open_page(GameMenu.Page.STATUS))
+	game_menu.skills_requested.connect(_on_open_skills)
+	game_menu.raise_stat_requested.connect(func(sp_id: int): session.request_raise_stat(sp_id))
+	game_menu.use_item_requested.connect(func(idx: int): session.request_use_item(idx))
+	game_menu.equip_item_requested.connect(func(idx: int): session.request_equip_item(idx))
+	game_menu.unequip_item_requested.connect(func(idx: int): session.request_unequip_item(idx))
+	session.item_action_result.connect(func(ok: bool, msg: String): game_hud.show_toast(msg, not ok))
 	game_hud.disconnect_pressed.connect(_on_back_to_login)
 	game_hud.reconnect_pressed.connect(_on_back_to_login)
 	game_hud.hotbar_skill_triggered.connect(_on_trigger_skill_cast)
@@ -115,6 +124,7 @@ func _on_back_to_login() -> void:
 	game_world.set_ground_target_mode(false)
 	game_hud.hide_ground_target_prompt()
 	skills_panel.visible = false
+	game_menu.visible = false
 	session.disconnect_session("Disconnected.")
 	login_screen.set_busy(false)
 	login_screen.set_status("Ready to connect.", false)
@@ -122,6 +132,7 @@ func _on_back_to_login() -> void:
 
 
 func _on_open_skills() -> void:
+	game_menu.visible = false
 	skills_panel.set_skills_data(session.skills, int(session.player_stats.get("skill_point", 0)))
 	skills_panel.visible = true
 
@@ -199,6 +210,7 @@ func _on_skill_cast_result(ok: bool, _skill_id: int, _level: int, message: Strin
 
 func _on_reconnect_prompted(reason: String) -> void:
 	skills_panel.visible = false
+	game_menu.visible = false
 	game_hud.hide_ground_target_prompt()
 	game_hud.show_reconnect_prompt(reason)
 
@@ -209,3 +221,4 @@ func _show_only_screen(mode: String) -> void:
 	game_hud.visible = (mode == "in_game")
 	if mode != "in_game":
 		skills_panel.visible = false
+		game_menu.visible = false

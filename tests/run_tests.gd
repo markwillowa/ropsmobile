@@ -333,6 +333,100 @@ func _test_session_20211103_pinned_flow() -> void:
 		mock.push_server_bytes(burst_bytes.slice(i, i + 1))
 	_assert_eq(session.state, GameSession.State.IN_GAME, "Unhandled server packets are skipped, session stays in game")
 	_assert_eq(int(session.player_stats["hp"]), 123, "Packet after skipped ones is still parsed")
+
+	# Status window data: ZC_STATUS, raising a stat, and its ACK.
+	var st := ByteWriter.new()
+	st.write_u16(0x00BD)
+	st.write_u16(7)  # status points
+	for v in [9, 2, 5, 0, 1, 0, 1, 0, 5, 1, 1, 0]:  # str/agi/vit/int/dex/luk base,plus
+		st.write_u8(v)
+	var st_bytes := st.to_bytes()
+	st_bytes.resize(44)  # remaining derived stats (ATK, DEF...) are not read yet
+	mock.push_server_bytes(st_bytes)
+	_assert_eq(int(session.player_stats["status_point"]), 7, "ZC_STATUS status points parsed")
+	_assert_eq(int(session.player_stats["str"]), 11, "ZC_STATUS STR = base + plus")
+	_assert_eq(int(session.player_stats["dex_base"]), 5, "ZC_STATUS DEX base kept")
+
+	mock.sent_packets.clear()
+	session.request_raise_stat(RAthenaPackets.SP_STR)
+	_assert_eq(mock.sent_packets.size(), 1, "Raise stat sends one packet")
+	_assert_eq(mock.sent_packets[0], PackedByteArray([0xBB, 0x00, 13, 0, 1]), "CZ_STATUS_CHANGE bytes")
+
+	var ack := ByteWriter.new()
+	ack.write_u16(0x00BC)
+	ack.write_u16(RAthenaPackets.SP_STR)
+	ack.write_u8(1)
+	ack.write_u8(10)
+	mock.push_server_bytes(ack.to_bytes())
+	_assert_eq(int(session.player_stats["str_base"]), 10, "ZC_STATUS_CHANGE_ACK updates base STR")
+	_assert_eq(int(session.player_stats["str"]), 12, "STR total keeps the plus bonus")
+	mock.push_server_bytes(_build_zc_par_change(RAthenaPackets.SP_STATUSPOINT, 5))
+	_assert_eq(int(session.player_stats["status_point"]), 5, "SP_STATUSPOINT updates status points")
+
+	# Inventory: START, normal + equip lists, END, then use / equip / unequip round trips.
+	var inv_events := []
+	session.inventory_updated.connect(func(items): inv_events.append(items.size()))
+	var start := ByteWriter.new()
+	start.write_u16(0x0B08)
+	start.write_u16(6)
+	start.write_u8(0)  # invType: main inventory
+	start.write_u8(0)  # empty name
+	mock.push_server_bytes(start.to_bytes())
+	mock.push_server_bytes(_build_inventory_normal([{"index": 2, "id": 501, "type": 0, "count": 5}]))
+	mock.push_server_bytes(_build_inventory_equip([{"index": 3, "id": 1201, "type": 5, "location": 0x0002, "wear": 0x0002, "refine": 4}]))
+	_assert_eq(session.inventory.size(), 0, "Inventory is applied only at ZC_INVENTORY_END")
+	mock.push_server_bytes(PackedByteArray([0x0B, 0x0B, 0, 0]))
+	_assert_eq(session.inventory.size(), 2, "Inventory lists parsed")
+	_assert_eq(inv_events.size(), 1, "One inventory_updated for the whole load")
+	_assert_eq(session.get_item(2)["name"], "Red Potion", "Item name from generated pre-re table")
+	_assert_eq(int(session.get_item(2)["amount"]), 5, "Normal item amount")
+	_assert_eq(session.get_item(3)["name"], "+4 Knife", "Equip item shows refine")
+	_assert_eq(session.get_equipped_items().size(), 1, "Worn equipment detected from WearState")
+
+	mock.sent_packets.clear()
+	session.request_use_item(2)
+	_assert_eq(mock.sent_packets[0], PackedByteArray([0x39, 0x04, 2, 0, 0x82, 0x84, 0x1E, 0x00]), "CZ_USE_ITEM bytes (index, AID 2000002)")
+	var use_ack := ByteWriter.new()
+	use_ack.write_u16(0x01C8)
+	use_ack.write_u16(2)
+	use_ack.write_u32(501)
+	use_ack.write_u32(2000002)
+	use_ack.write_u16(4)
+	use_ack.write_u8(1)
+	mock.push_server_bytes(use_ack.to_bytes())
+	_assert_eq(int(session.get_item(2)["amount"]), 4, "ZC_USE_ITEM_ACK sets remaining amount")
+
+	mock.sent_packets.clear()
+	session.request_unequip_item(3)
+	_assert_eq(mock.sent_packets[0], PackedByteArray([0xAB, 0x00, 3, 0]), "CZ_REQ_TAKEOFF_EQUIP bytes")
+	var off_ack := ByteWriter.new()
+	off_ack.write_u16(0x099A)
+	off_ack.write_u16(3)
+	off_ack.write_u32(0x0002)
+	off_ack.write_u8(0)  # 0 = success at this PACKETVER
+	mock.push_server_bytes(off_ack.to_bytes())
+	_assert_eq(session.get_equipped_items().size(), 0, "ZC_REQ_TAKEOFF_EQUIP_ACK clears the slot")
+
+	mock.sent_packets.clear()
+	session.request_equip_item(3)
+	_assert_eq(mock.sent_packets[0], PackedByteArray([0x98, 0x09, 3, 0, 0x02, 0, 0, 0]), "CZ_REQ_WEAR_EQUIP bytes")
+	var wear_ack := ByteWriter.new()
+	wear_ack.write_u16(0x0999)
+	wear_ack.write_u16(3)
+	wear_ack.write_u32(0x0002)
+	wear_ack.write_u16(0)
+	wear_ack.write_u8(0)
+	mock.push_server_bytes(wear_ack.to_bytes())
+	_assert_eq(int(session.get_item(3)["equip_slot"]), 0x0002, "ZC_REQ_WEAR_EQUIP_ACK sets the slot")
+
+	var del := ByteWriter.new()
+	del.write_u16(0x07FA)
+	del.write_u16(0)
+	del.write_u16(2)
+	del.write_u16(4)
+	mock.push_server_bytes(del.to_bytes())
+	_assert(session.get_item(2).is_empty(), "ZC_DELETE_ITEM_FROM_BODY removes an emptied stack")
+	_assert_eq(session.state, GameSession.State.IN_GAME, "Still in game after inventory packets")
 	session.free()
 
 
@@ -513,6 +607,49 @@ func _build_zc_stopmove(aid: int, x: int, y: int) -> PackedByteArray:
 	w.write_u32(aid)
 	w.write_u16(x)
 	w.write_u16(y)
+	return w.to_bytes()
+
+
+func _build_inventory_normal(items: Array) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0B09)
+	w.write_u16(5 + items.size() * RAthenaPackets.NORMALITEM_INFO_SIZE)
+	w.write_u8(0)
+	for it in items:
+		w.write_u16(int(it["index"]))
+		w.write_u32(int(it["id"]))
+		w.write_u8(int(it["type"]))
+		w.write_u16(int(it["count"]))
+		w.write_u32(0)  # WearState
+		for i in range(4):
+			w.write_u32(0)  # cards
+		w.write_u32(0)  # HireExpireDate
+		w.write_u8(1)  # identified
+	return w.to_bytes()
+
+
+func _build_inventory_equip(items: Array) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0B39)
+	w.write_u16(5 + items.size() * RAthenaPackets.EQUIPITEM_INFO_SIZE)
+	w.write_u8(0)
+	for it in items:
+		w.write_u16(int(it["index"]))
+		w.write_u32(int(it["id"]))
+		w.write_u8(int(it["type"]))
+		w.write_u32(int(it["location"]))
+		w.write_u32(int(it["wear"]))
+		for i in range(4):
+			w.write_u32(0)
+		w.write_u32(0)  # HireExpireDate
+		w.write_u16(0)  # bindOnEquipType
+		w.write_u16(0)  # sprite
+		w.write_u8(0)  # option count
+		for i in range(25):
+			w.write_u8(0)
+		w.write_u8(int(it["refine"]))
+		w.write_u8(0)  # grade
+		w.write_u8(1)  # identified
 	return w.to_bytes()
 
 

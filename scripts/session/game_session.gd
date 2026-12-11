@@ -37,6 +37,14 @@ signal player_position_corrected(pos: Vector2i)
 signal skills_updated(skills: Array, skill_points: int)
 signal skill_cast_result(ok: bool, skill_id: int, level: int, message: String, target_id: int, ground_pos: Vector2i)
 signal hotbar_updated(slots: Array)
+## Feature windows (Inventory, Equipment, Party, Guild, Friends) listen to these.
+## Only stats are fed by the server today; the other lists stay empty until their
+## packets are decoded (see README section 11).
+signal inventory_updated(items: Array)
+signal item_action_result(ok: bool, message: String)
+signal party_updated(party: Dictionary)
+signal guild_updated(guild: Dictionary)
+signal friends_updated(friends: Array)
 signal ping_updated(ping_ms: int)
 signal session_error(message: String)
 signal reconnect_prompted(reason: String)
@@ -83,9 +91,30 @@ var player_stats: Dictionary = {
 	"max_sp": 0,
 	"skill_point": 0,
 	"speed": 150,
+	"status_point": 0,
+	"zeny": 0,
+	"base_exp": 0,
+	"next_base_exp": 0,
+	"job_exp": 0,
+	"next_job_exp": 0,
+	"str": 1, "agi": 1, "vit": 1, "int": 1, "dex": 1, "luk": 1,
+	"str_base": 1, "agi_base": 1, "vit_base": 1, "int_base": 1, "dex_base": 1, "luk_base": 1,
+	"str_plus": 0, "agi_plus": 0, "vit_plus": 0, "int_plus": 0, "dex_plus": 0, "luk_plus": 0,
 }
 var skills: Array[Dictionary] = []
 var hotbar_slots: Array[int] = [0, 0, 0, 0, 0, 0]
+
+## Item entries: { "index", "item_id", "name", "amount", "equip_slot" (0 = not equipped),
+## "equippable", "type" }. Equipment is the subset with equip_slot != 0.
+var inventory: Array[Dictionary] = []
+var _inventory_loading: bool = false
+var _pending_inventory: Array[Dictionary] = []
+## { "name", "members": [{ "name", "map", "online", "leader" }] }; empty = not in a party.
+var party: Dictionary = {}
+## { "name", "level", "master", "members": [{ "name", "position", "online" }] }; empty = no guild.
+var guild: Dictionary = {}
+## [{ "name", "online" }]
+var friends: Array[Dictionary] = []
 
 ## Keepalive / background resume tracking
 var _keepalive_elapsed: float = 0.0
@@ -241,6 +270,50 @@ func request_move(dst: Vector2i) -> void:
 	_send_map_packet(RAthenaPackets.encode_cz_request_move(profile, clamped.x, clamped.y))
 
 
+## Spends status points on a base stat (SP_STR..SP_LUK). The server answers with
+## ZC_STATUS_CHANGE_ACK; the UI waits for that rather than predicting the result.
+func request_raise_stat(sp_id: int, amount: int = 1) -> void:
+	if state != State.IN_GAME:
+		return
+	if RAthenaPackets.stat_key_for_sp(sp_id) == "":
+		return
+	_send_map_packet(RAthenaPackets.encode_cz_status_change(profile, sp_id, amount))
+
+
+func request_use_item(index: int) -> void:
+	if state != State.IN_GAME or get_item(index).is_empty():
+		return
+	_send_map_packet(RAthenaPackets.encode_cz_use_item(profile, index, account_id))
+
+
+func request_equip_item(index: int) -> void:
+	var it := get_item(index)
+	if state != State.IN_GAME or it.is_empty() or int(it.get("location", 0)) == 0:
+		return
+	_send_map_packet(RAthenaPackets.encode_cz_req_wear_equip(profile, index, int(it["location"])))
+
+
+func request_unequip_item(index: int) -> void:
+	if state != State.IN_GAME or get_item(index).is_empty():
+		return
+	_send_map_packet(RAthenaPackets.encode_cz_req_takeoff_equip(profile, index))
+
+
+func get_item(index: int) -> Dictionary:
+	for it in inventory:
+		if int(it.get("index", -1)) == index:
+			return it
+	return {}
+
+
+func get_equipped_items() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for it in inventory:
+		if int(it.get("equip_slot", 0)) != 0:
+			out.append(it)
+	return out
+
+
 func request_upgrade_skill(skill_id: int) -> void:
 	if state != State.IN_GAME:
 		return
@@ -312,6 +385,12 @@ func reset_session_data() -> void:
 	current_map = ""
 	confirmed_pos = Vector2i.ZERO
 	skills.clear()
+	inventory.clear()
+	_inventory_loading = false
+	_pending_inventory.clear()
+	party = {}
+	guild = {}
+	friends.clear()
 	_awaiting_resume_pong = false
 	_keepalive_elapsed = 0.0
 
@@ -534,6 +613,39 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 			_apply_par_change(int(par["var_id"]), int(par["value"]))
 		return
 
+	if opcode == profile.get_opcode("ZC_STATUS"):
+		var st := RAthenaPackets.decode_zc_status(pkt)
+		if st.get("ok", false):
+			for k in st:
+				if k != "ok":
+					player_stats[k] = int(st[k])
+			player_stats_updated.emit(player_stats.duplicate())
+		return
+
+	if opcode == profile.get_opcode("ZC_STATUS_CHANGE_ACK"):
+		var ack := RAthenaPackets.decode_zc_status_change_ack(pkt)
+		if ack.get("ok", false):
+			var key := RAthenaPackets.stat_key_for_sp(int(ack["sp_id"]))
+			if key != "" and bool(ack["success"]):
+				player_stats[key + "_base"] = int(ack["value"])
+				player_stats[key] = int(ack["value"]) + int(player_stats.get(key + "_plus", 0))
+			player_stats_updated.emit(player_stats.duplicate())
+		return
+
+	if opcode == profile.get_opcode("ZC_COUPLESTATUS"):
+		var cs := RAthenaPackets.decode_zc_couplestatus(pkt)
+		if cs.get("ok", false):
+			var ckey := RAthenaPackets.stat_key_for_sp(int(cs["sp_id"]))
+			if ckey != "":
+				player_stats[ckey + "_base"] = int(cs["base"])
+				player_stats[ckey + "_plus"] = int(cs["plus"])
+				player_stats[ckey] = int(cs["base"]) + int(cs["plus"])
+				player_stats_updated.emit(player_stats.duplicate())
+		return
+
+	if _dispatch_inventory_packet(opcode, pkt):
+		return
+
 	if opcode == profile.get_opcode("ZC_SKILLINFO_LIST"):
 		var sl := RAthenaPackets.decode_zc_skillinfo_list(pkt)
 		if sl.get("ok", false):
@@ -596,6 +708,129 @@ func _send_map_packet(raw_pkt: PackedByteArray) -> void:
 	transport.send_bytes(framed)
 
 
+## Handles the inventory packets; returns true when the opcode was one of them.
+## Only the main inventory (invType 0) is kept; cart and storage lists are skipped.
+func _dispatch_inventory_packet(opcode: int, pkt: PackedByteArray) -> bool:
+	if opcode == profile.get_opcode("ZC_INVENTORY_START"):
+		if pkt.size() > 4 and pkt[4] == 0:
+			_inventory_loading = true
+			_pending_inventory.clear()
+		return true
+
+	if opcode == profile.get_opcode("ZC_INVENTORY_ITEMLIST_NORMAL") or opcode == profile.get_opcode("ZC_INVENTORY_ITEMLIST_EQUIP"):
+		var lst := RAthenaPackets.decode_inventory_list_normal(pkt) \
+			if opcode == profile.get_opcode("ZC_INVENTORY_ITEMLIST_NORMAL") \
+			else RAthenaPackets.decode_inventory_list_equip(pkt)
+		if lst.get("ok", false) and int(lst["inv_type"]) == 0:
+			for raw in lst["items"]:
+				var item := _enrich_item(raw)
+				if _inventory_loading:
+					_pending_inventory.append(item)
+				else:
+					_put_item(item)
+			if not _inventory_loading:
+				inventory_updated.emit(inventory.duplicate(true))
+		return true
+
+	if opcode == profile.get_opcode("ZC_INVENTORY_END"):
+		if pkt.size() > 2 and pkt[2] == 0 and _inventory_loading:
+			_inventory_loading = false
+			inventory = _pending_inventory.duplicate(true)
+			_pending_inventory.clear()
+			inventory.sort_custom(func(a, b): return int(a["index"]) < int(b["index"]))
+			inventory_updated.emit(inventory.duplicate(true))
+		return true
+
+	if opcode == profile.get_opcode("ZC_ITEM_PICKUP_ACK"):
+		var pick := RAthenaPackets.decode_zc_item_pickup_ack(pkt)
+		if pick.get("ok", false):
+			if int(pick["result"]) == 0:
+				var added := _enrich_item(pick["item"])
+				var existing := get_item(int(added["index"]))
+				if existing.is_empty():
+					_put_item(added)
+				else:
+					existing["amount"] = int(existing["amount"]) + int(added["amount"])
+				inventory_updated.emit(inventory.duplicate(true))
+			else:
+				item_action_result.emit(false, "Could not pick up the item (code %d)." % int(pick["result"]))
+		return true
+
+	if opcode == profile.get_opcode("ZC_DELETE_ITEM_FROM_BODY"):
+		var del := RAthenaPackets.decode_zc_delete_item_from_body(pkt)
+		if del.get("ok", false):
+			_set_item_amount(int(del["index"]), int(get_item(int(del["index"])).get("amount", 0)) - int(del["amount"]))
+			inventory_updated.emit(inventory.duplicate(true))
+		return true
+
+	if opcode == profile.get_opcode("ZC_USE_ITEM_ACK"):
+		var use := RAthenaPackets.decode_zc_use_item_ack(pkt)
+		if use.get("ok", false) and int(use["aid"]) == account_id:
+			if bool(use["success"]):
+				_set_item_amount(int(use["index"]), int(use["amount"]))
+				inventory_updated.emit(inventory.duplicate(true))
+			else:
+				item_action_result.emit(false, "You can't use that item right now.")
+		return true
+
+	if opcode == profile.get_opcode("ZC_REQ_WEAR_EQUIP_ACK"):
+		var wear := RAthenaPackets.decode_zc_req_wear_equip_ack(pkt)
+		if wear.get("ok", false):
+			var witem := get_item(int(wear["index"]))
+			match int(wear["result"]):
+				0:
+					if not witem.is_empty():
+						witem["equip_slot"] = int(wear["location"])
+					inventory_updated.emit(inventory.duplicate(true))
+					item_action_result.emit(true, "Equipped %s." % str(witem.get("name", "item")))
+				1:
+					item_action_result.emit(false, "Your level is too low to equip that.")
+				_:
+					item_action_result.emit(false, "You can't equip that item.")
+		return true
+
+	if opcode == profile.get_opcode("ZC_REQ_TAKEOFF_EQUIP_ACK"):
+		var off := RAthenaPackets.decode_zc_req_takeoff_equip_ack(pkt)
+		if off.get("ok", false):
+			if bool(off["success"]):
+				var oitem := get_item(int(off["index"]))
+				if not oitem.is_empty():
+					oitem["equip_slot"] = 0
+				inventory_updated.emit(inventory.duplicate(true))
+			else:
+				item_action_result.emit(false, "You can't take that item off.")
+		return true
+
+	return false
+
+
+func _enrich_item(raw: Dictionary) -> Dictionary:
+	var item := raw.duplicate(true)
+	var base_name := ItemCatalog.item_name(int(item.get("item_id", 0)))
+	var refine := int(item.get("refine", 0))
+	item["name"] = ("+%d %s" % [refine, base_name]) if refine > 0 else base_name
+	return item
+
+
+func _put_item(item: Dictionary) -> void:
+	var idx := int(item["index"])
+	for i in range(inventory.size()):
+		if int(inventory[i]["index"]) == idx:
+			inventory[i] = item
+			return
+	inventory.append(item)
+
+
+func _set_item_amount(index: int, amount: int) -> void:
+	for i in range(inventory.size()):
+		if int(inventory[i]["index"]) == index:
+			if amount <= 0:
+				inventory.remove_at(i)
+			else:
+				inventory[i]["amount"] = amount
+			return
+
+
 func _apply_par_change(var_id: int, value: int) -> void:
 	var changed_skills := false
 	match var_id:
@@ -616,6 +851,18 @@ func _apply_par_change(var_id: int, value: int) -> void:
 		RAthenaPackets.SP_SKILLPOINT:
 			player_stats["skill_point"] = value
 			changed_skills = true
+		RAthenaPackets.SP_STATUSPOINT:
+			player_stats["status_point"] = value
+		RAthenaPackets.SP_ZENY:
+			player_stats["zeny"] = value
+		RAthenaPackets.SP_BASEEXP:
+			player_stats["base_exp"] = value
+		RAthenaPackets.SP_JOBEXP:
+			player_stats["job_exp"] = value
+		RAthenaPackets.SP_NEXTBASEEXP:
+			player_stats["next_base_exp"] = value
+		RAthenaPackets.SP_NEXTJOBEXP:
+			player_stats["next_job_exp"] = value
 	player_stats_updated.emit(player_stats.duplicate())
 	if changed_skills:
 		skills_updated.emit(skills.duplicate(true), int(player_stats.get("skill_point", 0)))
