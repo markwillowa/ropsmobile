@@ -15,6 +15,14 @@ var _pending_ground_skill_id: int = 0
 
 
 func _ready() -> void:
+	_lock_landscape()
+	# The screens live under a CanvasLayer, so set the RPG theme on each root too
+	# rather than relying on it propagating from the window.
+	var rpg_theme := RopsTheme.build_global_theme()
+	get_window().theme = rpg_theme
+	for screen in [login_screen, char_select_screen, game_hud, skills_panel]:
+		(screen as Control).theme = rpg_theme
+
 	var cfg_res := ProtocolProfile.load_with_config_file(LOCAL_CONFIG_PATH)
 	var profile: ProtocolProfile = cfg_res["profile"]
 	var endpoint: Dictionary = cfg_res["endpoint"]
@@ -31,6 +39,13 @@ func _ready() -> void:
 
 	login_screen.set_defaults(str(endpoint.get("host", "127.0.0.1")), int(endpoint.get("login_port", 6900)), profile)
 	_show_only_screen("login")
+
+
+## The export already pins sensor-landscape via project settings; this repeats it
+## at runtime so a device rotation lock or OS default can never put the UI in portrait.
+func _lock_landscape() -> void:
+	if OS.has_feature("mobile"):
+		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 
 
 func _connect_signals() -> void:

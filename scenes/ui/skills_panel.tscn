@@ -104,13 +104,13 @@ theme_override_constants/separation = 10
 
 [node name="TitleLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.15, 0.18, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 19
 text = "Select a skill"
 
 [node name="MetaLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.18, 0.34, 0.32, 1)
+theme_override_colors/font_color = Color(0.52, 0.12, 0.09, 1)
 theme_override_font_sizes/font_size = 14
 text = ""
 autowrap_mode = 3
@@ -118,7 +118,7 @@ autowrap_mode = 3
 [node name="DescLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
 size_flags_vertical = 3
-theme_override_colors/font_color = Color(0.22, 0.24, 0.27, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 text = ""
 autowrap_mode = 3
 
@@ -148,6 +148,6 @@ theme_override_constants/separation = 6
 
 [node name="FeedbackLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.11, 0.36, 0.31, 1)
+theme_override_colors/font_color = Color(0.52, 0.12, 0.09, 1)
 text = ""
 autowrap_mode = 3

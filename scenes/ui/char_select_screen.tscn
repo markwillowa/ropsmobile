@@ -111,7 +111,7 @@ text = "<"
 
 [node name="PageLabel" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/LeftCol/PageRow"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.16, 0.19, 0.22, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 text = "Page 1 / 2"
 
 [node name="NextPageButton" type="Button" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/LeftCol/PageRow"]
@@ -149,74 +149,74 @@ columns = 2
 
 [node name="LblName" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 13
 text = "Name"
 
 [node name="ValName" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 13
 text = "—"
 
 [node name="LblJob" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 13
 text = "Job"
 
 [node name="ValJob" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 13
 text = "—"
 
 [node name="LblLevel" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 13
 text = "Level"
 
 [node name="ValLevel" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 13
 text = "—"
 
 [node name="LblMap" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 13
 text = "Map"
 
 [node name="ValMap" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 13
 text = "—"
 
 [node name="LblHP" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 13
 text = "HP"
 
 [node name="ValHP" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 13
 text = "—"
 
 [node name="LblSP" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 13
 text = "SP"
 
 [node name="ValSP" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/InfoGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 13
 text = "—"
 
@@ -245,82 +245,82 @@ columns = 4
 
 [node name="LSTR" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 12
 text = "STR"
 
 [node name="ValSTR" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 12
 text = "—"
 
 [node name="LINT" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 12
 text = "INT"
 
 [node name="ValINT" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 12
 text = "—"
 
 [node name="LAGI" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 12
 text = "AGI"
 
 [node name="ValAGI" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 12
 text = "—"
 
 [node name="LDEX" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 12
 text = "DEX"
 
 [node name="ValDEX" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 12
 text = "—"
 
 [node name="LVIT" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 12
 text = "VIT"
 
 [node name="ValVIT" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 12
 text = "—"
 
 [node name="LLUK" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.30, 0.32, 0.34, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 12
 text = "LUK"
 
 [node name="ValLUK" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol/StatGrid"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.14, 0.16, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 12
 text = "—"
 
 [node name="HintLabel" type="Label" parent="CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol"]
 layout_mode = 2
 size_flags_vertical = 3
-theme_override_colors/font_color = Color(0.32, 0.34, 0.36, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 12
 text = "Select a character to continue."
 vertical_alignment = 2

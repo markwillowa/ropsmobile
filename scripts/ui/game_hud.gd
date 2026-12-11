@@ -34,9 +34,9 @@ var _last_cell := Vector2i(156, 191)
 @onready var sp_label: Label = $TopLeftCluster/StatusCard/Margin/HBox/BarsCol/SPBar/SPLabel
 @onready var map_coord_label: Label = $TopLeftCluster/StatusCard/Margin/HBox/BarsCol/MapCoordLabel
 
-@onready var skills_button: Button = $TopLeftCluster/QuickMenuRow/SkillsButton
-@onready var cam_reset_button: Button = $TopLeftCluster/QuickMenuRow/CamResetButton
-@onready var disconnect_button: Button = $TopLeftCluster/QuickMenuRow/DisconnectButton
+@onready var skills_button: Button = $MenuBar/SkillsButton
+@onready var cam_reset_button: Button = $MenuBar/CamResetButton
+@onready var disconnect_button: Button = $MenuBar/DisconnectButton
 
 @onready var telemetry_panel: PanelContainer = $TopRightCluster/TelemetryPanel
 @onready var telemetry_label: Label = $TopRightCluster/TelemetryPanel/Margin/TelemetryLabel
@@ -74,6 +74,9 @@ var _last_cell := Vector2i(156, 191)
 func _ready() -> void:
 	_hotbar_buttons = [skill_pad_0, skill_pad_1, skill_pad_2, skill_pad_3, skill_pad_4, skill_pad_5]
 	_apply_theme()
+	_capture_edge_offsets()
+	_apply_safe_area()
+	get_viewport().size_changed.connect(_apply_safe_area)
 
 	skills_button.pressed.connect(func(): skills_pressed.emit())
 	cam_reset_button.pressed.connect(func(): camera_reset_requested.emit())
@@ -170,7 +173,7 @@ func update_stats(stats: Dictionary) -> void:
 	var cname := str(stats.get("name", "Adventurer"))
 	var blv := int(stats.get("base_level", 1))
 	var jlv := int(stats.get("job_level", 1))
-	name_label.text = "%s" % cname
+	name_label.text = "%s  ·  %s" % [cname, JobCatalog.job_name(int(stats.get("job", 0)))]
 	level_badge_label.text = "%d\nJ%d" % [blv, jlv]
 
 	var hp := int(stats.get("hp", 0))
@@ -202,7 +205,7 @@ func update_hotbar(slots: Array) -> void:
 		if sid <= 0 or _session == null:
 			btn.text = "+"
 			btn.disabled = false
-			RopsTheme.style_circle_action_button(btn, Color(0.06, 0.11, 0.14, 0.78), Color(0.55, 0.47, 0.28, 0.85))
+			RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HUD_BG, RopsTheme.COL_BRONZE_DARK)
 			continue
 		var sk := _session.get_skill(sid)
 		if sk.is_empty():
@@ -212,7 +215,7 @@ func update_hotbar(slots: Array) -> void:
 		btn.text = "%s\nLv%d\n%dSP" % [str(sk["short"]), int(sk["level"]), int(sk["sp"])]
 		var can_cast := int(sk["level"]) > 0
 		btn.disabled = not can_cast
-		RopsTheme.style_circle_action_button(btn, RopsTheme.COL_PRIMARY_BTN, RopsTheme.COL_GOLD_BRIGHT)
+		RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HEADER_BG, RopsTheme.COL_GOLD_BRIGHT)
 	_refresh_primary_action_label()
 
 
@@ -280,7 +283,7 @@ func hide_ground_target_prompt() -> void:
 
 func show_toast(message: String, is_error: bool = false) -> void:
 	toast_label.text = message
-	toast_label.modulate = Color(1.0, 0.50, 0.48) if is_error else Color(0.88, 0.96, 0.92)
+	toast_label.modulate = Color(1.0, 0.50, 0.48) if is_error else RopsTheme.COL_GOLD_BRIGHT
 	toast_panel.visible = true
 	_toast_timer = 3.2
 
@@ -290,11 +293,43 @@ func show_reconnect_prompt(reason: String) -> void:
 	reconnect_overlay.visible = true
 
 
+## Landscape phones put the notch / camera cut-out on the left or right edge.
+## Shift edge-anchored clusters inward by the display's unsafe inset so nothing
+## sits under it, whichever way the phone is turned.
+var _edge_base: Dictionary = {}
+
+func _capture_edge_offsets() -> void:
+	for n in [$TopLeftCluster, $JoystickAnchor, $MenuBar, $TopRightCluster, $RightControlsAnchor]:
+		var c := n as Control
+		_edge_base[c] = Vector2(c.offset_left, c.offset_right)
+
+
+func _apply_safe_area() -> void:
+	var win := DisplayServer.window_get_size()
+	if win.x <= 0 or win.y <= 0:
+		return
+	var safe := DisplayServer.get_display_safe_area()
+	var px_to_ui := get_viewport_rect().size.x / float(win.x)
+	var left := maxf(float(safe.position.x), 0.0) * px_to_ui
+	var right := maxf(float(win.x - safe.end.x), 0.0) * px_to_ui
+	if safe.size.x <= 0:
+		left = 0.0
+		right = 0.0
+	for c in _edge_base:
+		var base: Vector2 = _edge_base[c]
+		var shift := left if (c == $TopLeftCluster or c == $JoystickAnchor) else -right
+		c.offset_left = base.x + shift
+		c.offset_right = base.y + shift
+
+
 func _apply_theme() -> void:
 	RopsTheme.style_hud_panel(status_card)
-	level_badge.add_theme_stylebox_override("panel", RopsTheme.make_circle_button_style(RopsTheme.COL_PRIMARY_BTN, RopsTheme.COL_GOLD_BRIGHT, 2))
-	RopsTheme.style_progress_bar(hp_bar, Color(0.19, 0.67, 0.36, 1.0))
-	RopsTheme.style_progress_bar(sp_bar, Color(0.20, 0.49, 0.84, 1.0))
+	level_badge.add_theme_stylebox_override("panel", RopsTheme.make_circle_button_style(RopsTheme.COL_PRIMARY_BTN, RopsTheme.COL_GOLD_BRIGHT, 3))
+	RopsTheme.outline_label(level_badge_label, RopsTheme.COL_GOLD_BRIGHT, 4)
+	RopsTheme.outline_label(name_label, RopsTheme.COL_GOLD_BRIGHT, 4)
+	RopsTheme.outline_label(map_coord_label, Color(0.86, 0.80, 0.68), 3)
+	RopsTheme.style_progress_bar(hp_bar, RopsTheme.COL_HP_FILL)
+	RopsTheme.style_progress_bar(sp_bar, RopsTheme.COL_SP_FILL)
 
 	RopsTheme.style_hud_pill_button(skills_button)
 	RopsTheme.style_hud_pill_button(cam_reset_button)
@@ -307,9 +342,9 @@ func _apply_theme() -> void:
 
 	RopsTheme.style_circle_action_button(orbit_left_btn, RopsTheme.COL_HEADER_BG)
 	RopsTheme.style_circle_action_button(orbit_right_btn, RopsTheme.COL_HEADER_BG)
-	RopsTheme.style_circle_action_button(primary_action_btn, Color(0.50, 0.35, 0.13, 0.94), RopsTheme.COL_GOLD_BRIGHT)
+	RopsTheme.style_circle_action_button(primary_action_btn, RopsTheme.COL_PRIMARY_BTN, RopsTheme.COL_GOLD_BRIGHT)
 	for b in _hotbar_buttons:
-		RopsTheme.style_circle_action_button(b, Color(0.06, 0.11, 0.14, 0.78), Color(0.55, 0.47, 0.28, 0.85))
+		RopsTheme.style_circle_action_button(b, RopsTheme.COL_HUD_BG, RopsTheme.COL_BRONZE_DARK)
 
 	RopsTheme.style_hud_panel(ground_banner)
 	RopsTheme.style_hud_pill_button(ground_cancel_btn)

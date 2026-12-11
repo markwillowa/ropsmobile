@@ -24,6 +24,10 @@ var _selected_server_idx: int = 0
 @onready var connect_button: Button = $CenterBox/LoginCard/Margin/VBox/ButtonRow/ConnectButton
 @onready var exit_button: Button = $CenterBox/LoginCard/Margin/VBox/ButtonRow/ExitButton
 @onready var status_label: Label = $CenterBox/StatusLabel
+@onready var card_header: Label = $CenterBox/LoginCard/Margin/VBox/CardHeader
+@onready var super_title: Label = $TitleBox/SuperTitle
+@onready var main_title: Label = $TitleBox/MainTitle
+@onready var tagline: Label = $TitleBox/Tagline
 
 @onready var settings_overlay: Control = $SettingsOverlay
 @onready var settings_panel: PanelContainer = $SettingsOverlay/CenterContainer/SettingsPanel
@@ -202,6 +206,14 @@ func _load_prefs() -> void:
 
 
 func _apply_theme() -> void:
+	RopsTheme.style_title_label(super_title, 26, Color(0.86, 0.30, 0.20))
+	RopsTheme.style_title_label(main_title, 64)
+	RopsTheme.style_title_label(tagline, 20, RopsTheme.COL_TEXT_LIGHT)
+	RopsTheme.style_title_label(card_header, 24, RopsTheme.COL_INK_DARK)
+	card_header.add_theme_constant_override("outline_size", 0)
+	card_header.add_theme_constant_override("shadow_offset_y", 0)
+	RopsTheme.outline_label(status_label, RopsTheme.COL_TEXT_LIGHT, 4)
+	RopsTheme.style_hud_panel($TopRightPanel)
 	RopsTheme.style_hud_pill_button(settings_btn)
 	RopsTheme.style_parchment_panel(card_panel)
 	RopsTheme.style_parchment_input(user_input)

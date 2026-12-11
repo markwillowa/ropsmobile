@@ -82,7 +82,7 @@ func _draw() -> void:
 	var knob_r := base_r * knob_radius_ratio * 1.45
 
 	# Outer translucent disc & brass border
-	draw_circle(center, base_r, Color(0.06, 0.11, 0.14, 0.56))
+	draw_circle(center, base_r, Color(0.09, 0.06, 0.04, 0.58))
 	draw_arc(center, base_r, 0.0, TAU, 48, Color(0.76, 0.62, 0.31, 0.85), 2.5, true)
 	draw_arc(center, base_r * 0.62, 0.0, TAU, 36, Color(0.85, 0.82, 0.72, 0.20), 1.0, true)
 
@@ -97,7 +97,7 @@ func _draw() -> void:
 	# Thumb knob
 	var knob_pos := center + _knob_offset
 	var active := _active_touch_idx != -1 or _mouse_dragging
-	var knob_fill := Color(0.16, 0.45, 0.40, 0.92) if active else Color(0.11, 0.28, 0.26, 0.88)
+	var knob_fill := Color(0.64, 0.17, 0.13, 0.94) if active else Color(0.45, 0.11, 0.09, 0.90)
 	draw_circle(knob_pos, knob_r, knob_fill)
 	draw_arc(knob_pos, knob_r, 0.0, TAU, 32, Color(0.94, 0.82, 0.49, 0.95), 2.5, true)
 	draw_circle(knob_pos, knob_r * 0.35, Color(0.95, 0.92, 0.82, 0.32))

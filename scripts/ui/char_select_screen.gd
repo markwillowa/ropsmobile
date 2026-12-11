@@ -99,11 +99,12 @@ func _refresh_page() -> void:
 		var is_selected := (slot_idx == _selected_slot)
 		if _chars_by_slot.has(slot_idx):
 			var ch: Dictionary = _chars_by_slot[slot_idx]
-			btn.text = "#%d\n\n%s\nLv.%d (%s)" % [
+			btn.text = "#%d\n%s\n%s\nBase %d / Job %d" % [
 				slot_idx + 1,
 				str(ch.get("name", "Adventurer")),
+				JobCatalog.job_name(int(ch.get("job", 0))),
 				int(ch.get("base_level", 1)),
-				_job_name(int(ch.get("job", 0))),
+				int(ch.get("job_level", 1)),
 			]
 			if is_selected:
 				RopsTheme.style_primary_button(btn, 8)
@@ -144,8 +145,8 @@ func _refresh_details() -> void:
 	var ch: Dictionary = _chars_by_slot[_selected_slot]
 	var stats: Dictionary = ch.get("stats", {})
 	val_name.text = str(ch.get("name", ""))
-	val_job.text = _job_name(int(ch.get("job", 0)))
-	val_level.text = "%d / %d" % [int(ch.get("base_level", 1)), int(ch.get("job_level", 1))]
+	val_job.text = JobCatalog.job_name(int(ch.get("job", 0)))
+	val_level.text = "Base %d / Job %d" % [int(ch.get("base_level", 1)), int(ch.get("job_level", 1))]
 	val_map.text = str(ch.get("map_name", ""))
 	val_hp.text = "%d / %d" % [int(ch.get("hp", 0)), int(ch.get("max_hp", 0))]
 	val_sp.text = "%d / %d" % [int(ch.get("sp", 0)), int(ch.get("max_sp", 0))]
@@ -174,20 +175,3 @@ func _apply_theme() -> void:
 	RopsTheme.style_secondary_button(prev_page_btn, 5)
 	RopsTheme.style_secondary_button(next_page_btn, 5)
 
-
-static func _job_name(job_id: int) -> String:
-	match job_id:
-		0: return "Novice"
-		1: return "Swordman"
-		2: return "Mage"
-		3: return "Archer"
-		4: return "Acolyte"
-		5: return "Merchant"
-		6: return "Thief"
-		7: return "Knight"
-		8: return "Priest"
-		9: return "Wizard"
-		10: return "Blacksmith"
-		11: return "Hunter"
-		12: return "Assassin"
-		_: return "Job #%d" % job_id

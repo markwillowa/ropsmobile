@@ -193,7 +193,7 @@ func _test_session_full_flow_and_reconciliation() -> void:
 	# 2. Char server 4-byte AID echo + HC_ACCEPT_ENTER (0x006B) fragmented in 2 pieces
 	var aid_echo := ByteWriter.new()
 	aid_echo.write_u32(2000001)
-	var hc_pkt := _build_hc_accept_enter_006b(prof, 150001, "TestNovice", 0, 10, 5, 120, 120, 40, 40, 2, "prontera.gat")
+	var hc_pkt := _build_hc_accept_enter_006b(prof, 150001, "TestNovice", 4008, 10, 5, 120, 120, 40, 40, 2, "prontera.gat")
 	var combined_char := PackedByteArray()
 	combined_char.append_array(aid_echo.to_bytes())
 	combined_char.append_array(hc_pkt)
@@ -203,6 +203,11 @@ func _test_session_full_flow_and_reconciliation() -> void:
 	_assert_eq(session.state, GameSession.State.CHAR_LIST_READY, "State is CHAR_LIST_READY")
 	_assert_eq(session.characters.size(), 1, "One character parsed")
 	_assert_eq(session.characters[0]["name"], "TestNovice", "Character name parsed")
+	_assert_eq(int(session.characters[0]["job"]), 4008, "Character job ID parsed")
+	_assert_eq(JobCatalog.job_name(int(session.characters[0]["job"])), "Lord Knight", "Job ID mapped to rAthena class name")
+	_assert_eq(int(session.characters[0]["base_level"]), 10, "Character base level parsed")
+	_assert_eq(int(session.characters[0]["job_level"]), 5, "Character job level parsed")
+	_assert_eq(str(session.characters[0]["map_name"]), "prontera.gat", "Character last map parsed after CharNum/hairColor/rename")
 
 	# 3. Select character -> HC_NOTIFY_ZONESVR -> CZ_ENTER -> ZC_ACCEPT_ENTER
 	session.select_character(0)
@@ -455,8 +460,9 @@ func _build_hc_accept_enter_006b(prof: ProtocolProfile, cid: int, cname: String,
 	c.write_fixed_string(cname, 24)
 	for _s in range(6):
 		c.write_u8(1)
-	c.write_u8(0) # slot 0
-	c.write_u8(0) # rename
+	c.write_u8(0) # CharNum (slot 0)
+	c.write_u8(5) # hairColor (non-zero so a misaligned read is caught)
+	c.write_u16(1) # bIsChangedCharName (rAthena sends 1 when no rename is pending)
 	c.write_fixed_string(map_name, 16)
 	var rem := prof.char_info_stride - c.size()
 	if rem > 0:

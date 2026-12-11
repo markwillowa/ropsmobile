@@ -18,8 +18,8 @@ script = ExtResource("1_hud")
 layout_mode = 0
 offset_left = 14.0
 offset_top = 12.0
-offset_right = 336.0
-offset_bottom = 176.0
+offset_right = 356.0
+offset_bottom = 120.0
 mouse_filter = 2
 theme_override_constants/separation = 6
 
@@ -103,23 +103,32 @@ theme_override_colors/font_color = Color(0.84, 0.87, 0.86, 1)
 theme_override_font_sizes/font_size = 11
 text = "prontera (0, 0)"
 
-[node name="QuickMenuRow" type="HBoxContainer" parent="TopLeftCluster"]
-layout_mode = 2
+[node name="MenuBar" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -452.0
+offset_top = 12.0
+offset_right = -178.0
+offset_bottom = 58.0
+grow_horizontal = 0
 mouse_filter = 2
 theme_override_constants/separation = 6
+alignment = 2
 
-[node name="SkillsButton" type="Button" parent="TopLeftCluster/QuickMenuRow"]
-custom_minimum_size = Vector2(92, 34)
+[node name="SkillsButton" type="Button" parent="MenuBar"]
+custom_minimum_size = Vector2(84, 46)
 layout_mode = 2
 text = "Skills"
 
-[node name="CamResetButton" type="Button" parent="TopLeftCluster/QuickMenuRow"]
-custom_minimum_size = Vector2(96, 34)
+[node name="CamResetButton" type="Button" parent="MenuBar"]
+custom_minimum_size = Vector2(84, 46)
 layout_mode = 2
-text = "Reset Cam"
+text = "Camera"
 
-[node name="DisconnectButton" type="Button" parent="TopLeftCluster/QuickMenuRow"]
-custom_minimum_size = Vector2(88, 34)
+[node name="DisconnectButton" type="Button" parent="MenuBar"]
+custom_minimum_size = Vector2(84, 46)
 layout_mode = 2
 text = "Log Out"
 
@@ -439,14 +448,14 @@ theme_override_constants/separation = 12
 
 [node name="Title" type="Label" parent="ReconnectOverlay/CenterContainer/Panel/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.15, 0.18, 1)
+theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
 theme_override_font_sizes/font_size = 20
 text = "Connection Interrupted"
 horizontal_alignment = 1
 
 [node name="ReasonLabel" type="Label" parent="ReconnectOverlay/CenterContainer/Panel/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.24, 0.27, 0.30, 1)
+theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 text = "Session dropped while backgrounded."
 horizontal_alignment = 1
 autowrap_mode = 3

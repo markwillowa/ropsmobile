@@ -153,8 +153,12 @@ static func decode_hc_accept_enter(profile: ProtocolProfile, pkt: PackedByteArra
 		var int_stat := r.read_u8()
 		var dex_stat := r.read_u8()
 		var luk_stat := r.read_u8()
+		# CHARACTER_INFO (PACKETVER >= 20081217): uint8 CharNum, uint8 hairColor,
+		# int16 bIsChangedCharName, then mapName[16]. Reading only one byte here
+		# shifted mapName by 2 bytes and left it empty.
 		var slot := r.read_u8()
-		var rename_flag := r.read_u8()
+		var _hair_color := r.read_u8()
+		var rename_flag := r.read_u16()
 		var map_name := ""
 		if stride - (r.position() - start_pos) >= 16:
 			map_name = r.read_fixed_string(16)

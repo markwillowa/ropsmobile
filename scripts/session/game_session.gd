@@ -76,6 +76,7 @@ var player_stats: Dictionary = {
 	"name": "",
 	"base_level": 1,
 	"job_level": 1,
+	"job": 0,
 	"hp": 0,
 	"max_hp": 0,
 	"sp": 0,
@@ -221,6 +222,7 @@ func select_character(slot_index: int) -> void:
 	player_stats["name"] = str(chosen.get("name", ""))
 	player_stats["base_level"] = int(chosen.get("base_level", 1))
 	player_stats["job_level"] = int(chosen.get("job_level", 1))
+	player_stats["job"] = int(chosen.get("job", 0))
 	player_stats["hp"] = int(chosen.get("hp", 0))
 	player_stats["max_hp"] = int(chosen.get("max_hp", 0))
 	player_stats["sp"] = int(chosen.get("sp", 0))
@@ -434,7 +436,12 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		if not cl.get("ok", false):
 			_set_error("Malformed character list packet.")
 			return
-		characters = cl["characters"]
+		var received: Array = cl["characters"]
+		# rAthena sends a trailing empty 0x099D page when a page holds exactly 3
+		# characters; keep the list we already have instead of replacing it with nothing.
+		if received.is_empty() and not characters.is_empty() and opcode == profile.get_opcode("HC_ACCEPT_ENTER_NEO_LIST"):
+			return
+		characters = received
 		_set_state(State.CHAR_LIST_READY, "Received %d character(s)." % characters.size())
 		character_list_received.emit(characters)
 		return
