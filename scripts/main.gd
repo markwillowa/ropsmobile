@@ -58,6 +58,9 @@ func _connect_signals() -> void:
 	login_screen.server_select_cancelled.connect(_on_back_to_login)
 	char_select_screen.character_selected.connect(_on_character_selected)
 	char_select_screen.back_requested.connect(_on_back_to_login)
+	char_select_screen.create_character_requested.connect(func(slot: int, char_name: String, hair_style: int, hair_color: int, sex: int):
+		session.request_create_character(char_name, slot, hair_style, hair_color, sex)
+	)
 
 	game_hud.skills_pressed.connect(_on_open_skills)
 	game_hud.menu_pressed.connect(func(): game_menu.open_page(GameMenu.Page.STATUS))
@@ -104,6 +107,9 @@ func _connect_signals() -> void:
 	session.session_error.connect(_on_session_error)
 	session.char_servers_received.connect(_on_char_servers_received)
 	session.character_list_received.connect(_on_character_list_received)
+	session.character_create_result.connect(func(ok: bool, msg: String, slot: int):
+		char_select_screen.on_create_result(ok, msg, slot)
+	)
 	session.map_entered.connect(_on_map_entered)
 	session.skills_updated.connect(_on_skills_updated)
 	session.skill_cast_result.connect(_on_skill_cast_result)

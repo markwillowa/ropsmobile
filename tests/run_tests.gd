@@ -14,6 +14,7 @@ func _init() -> void:
 	_test_packet_codecs()
 	_test_session_full_flow_and_reconciliation()
 	_test_session_20211103_pinned_flow()
+	_test_create_character()
 	_test_session_refused_login_and_resume_drop()
 	_test_generated_length_tables()
 
@@ -264,6 +265,68 @@ func _test_session_full_flow_and_reconciliation() -> void:
 	_assert(not cast_events[1]["ok"], "Rejection reported ok=false")
 	_assert(str(cast_events[1]["msg"]).contains("SP"), "Insufficient SP message shown")
 	session.free()
+
+
+func _test_create_character() -> void:
+	var prof := ProtocolProfile.create_rathena_20211103_pinned()
+	var make := RAthenaPackets.encode_ch_make_char(prof, "NewHero", 2, 4, 7, 0)
+	_assert_eq(make.size(), 36, "CH_MAKE_CHAR 0x0A39 must be 36 bytes")
+	_assert_eq(make[0] | (make[1] << 8), 0x0A39, "CH_MAKE_CHAR opcode 0x0A39")
+	_assert_eq(make[26], 2, "CH_MAKE_CHAR slot at offset 26")
+	_assert_eq(make[27] | (make[28] << 8), 4, "CH_MAKE_CHAR hair color at offset 27")
+	_assert_eq(make[29] | (make[30] << 8), 7, "CH_MAKE_CHAR hair style at offset 29")
+	_assert_eq(make[35], 0, "CH_MAKE_CHAR sex at offset 35")
+
+	var mock := MockTransport.new()
+	var session := GameSession.new(prof, mock)
+	session.auto_select_single_server = false
+	session.begin_login("127.0.0.1", 6900, "fixture_user", "fixture_secret")
+	mock.push_server_bytes(_build_ac_accept_login_0ac4(2000003, 333, 444, 1, "127.0.0.1", 6121, "PinnedRO"))
+	session.connect_to_char_server(0)
+
+	# Account echo + an empty character list (header only).
+	var empty_list := ByteWriter.new()
+	empty_list.write_u32(2000003)
+	empty_list.write_u16(0x006B)
+	empty_list.write_u16(27)
+	empty_list.write_u8(9)
+	empty_list.write_u8(9)
+	var pad := PackedByteArray()
+	pad.resize(21)
+	empty_list.write_bytes(pad)
+	mock.push_server_bytes(empty_list.to_bytes())
+	_assert_eq(session.state, GameSession.State.CHAR_LIST_READY, "Empty char list reaches CHAR_LIST_READY")
+	_assert_eq(session.characters.size(), 0, "Empty char list has no characters")
+
+	var results := []
+	session.character_create_result.connect(func(ok, msg, slot): results.append({"ok": ok, "msg": msg, "slot": slot}))
+
+	session.request_create_character("abc", 0, 1, 0, 1)
+	_assert(results.size() == 1 and not results[0]["ok"], "Too-short name rejected locally")
+
+	var sent_before := mock.sent_packets.size()
+	session.request_create_character("NewHero", 0, 3, 2, 1)
+	_assert_eq(mock.sent_packets.size(), sent_before + 1, "CH_MAKE_CHAR sent")
+	var sent: PackedByteArray = mock.sent_packets[mock.sent_packets.size() - 1]
+	_assert_eq(sent[0] | (sent[1] << 8), 0x0A39, "Session sends 0x0A39")
+
+	# Refusal: name taken.
+	mock.push_server_bytes(PackedByteArray([0x6E, 0x00, 0x00]))
+	_assert(results.size() == 2 and not results[1]["ok"], "HC_REFUSE_MAKECHAR reported as failure")
+	_assert_eq(session.state, GameSession.State.CHAR_LIST_READY, "Refusal keeps char select open")
+
+	# Accept: 0x0B6F + CHARACTER_INFO, reusing the list builder's record bytes.
+	session.request_create_character("NewHero", 0, 3, 2, 1)
+	var list_pkt := _build_hc_accept_enter_006b(prof, 150010, "NewHero", 0, 1, 1, 40, 40, 11, 11, 0, "new_1-1.gat")
+	var accept := ByteWriter.new()
+	accept.write_u16(0x0B6F)
+	accept.write_bytes(list_pkt.slice(27))
+	mock.push_server_bytes(accept.to_bytes())
+	_assert(results.size() == 3 and results[2]["ok"], "HC_ACCEPT_MAKECHAR reported as success")
+	_assert_eq(session.characters.size(), 1, "Created character added to list")
+	_assert_eq(str(session.characters[0]["name"]), "NewHero", "Created character name decoded")
+	_assert_eq(int(session.characters[0]["max_hp"]), 40, "Created character HP decoded")
+	_assert_eq(session.state, GameSession.State.CHAR_LIST_READY, "Still at char select after create")
 
 
 func _test_session_20211103_pinned_flow() -> void:

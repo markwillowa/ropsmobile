@@ -30,6 +30,7 @@ signal state_changed(new_state: int, status_text: String)
 signal login_failed(message: String)
 signal char_servers_received(servers: Array)
 signal character_list_received(characters: Array)
+signal character_create_result(ok: bool, message: String, slot: int)
 signal map_entered(map_name: String, grid_pos: Vector2i)
 signal player_stats_updated(stats: Dictionary)
 signal player_move_confirmed(src: Vector2i, dst: Vector2i, move_start_time: int)
@@ -74,6 +75,7 @@ var char_servers: Array[Dictionary] = []
 var selected_char_server: Dictionary = {}
 var characters: Array[Dictionary] = []
 var selected_character: Dictionary = {}
+var _pending_create_slot: int = -1
 var current_map: String = ""
 var confirmed_pos := Vector2i.ZERO
 var map_x_size: int = 0
@@ -235,6 +237,25 @@ func connect_to_char_server(server_index: int = 0) -> void:
 	transport.connect_to_host(char_host, char_port, 10.0)
 
 
+## Sends CH_MAKE_CHAR for an empty slot. sex: 0 = female, 1 = male.
+func request_create_character(char_name: String, slot_index: int, hair_style: int, hair_color: int, sex: int) -> void:
+	if state != State.CHAR_LIST_READY:
+		character_create_result.emit(false, "Not connected to the character server.", slot_index)
+		return
+	if _pending_create_slot >= 0:
+		return
+	var trimmed := char_name.strip_edges()
+	if trimmed.length() < 4 or trimmed.to_utf8_buffer().size() > 23:
+		character_create_result.emit(false, "Name must be 4-23 characters.", slot_index)
+		return
+	for ch in characters:
+		if int(ch.get("slot", -1)) == slot_index:
+			character_create_result.emit(false, "Slot #%d is already used." % (slot_index + 1), slot_index)
+			return
+	_pending_create_slot = slot_index
+	transport.send_bytes(RAthenaPackets.encode_ch_make_char(profile, trimmed, slot_index, hair_color, hair_style, sex))
+
+
 func select_character(slot_index: int) -> void:
 	if state != State.CHAR_LIST_READY:
 		return
@@ -382,6 +403,7 @@ func reset_session_data() -> void:
 	selected_char_server = {}
 	characters.clear()
 	selected_character = {}
+	_pending_create_slot = -1
 	current_map = ""
 	confirmed_pos = Vector2i.ZERO
 	skills.clear()
@@ -523,6 +545,26 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		characters = received
 		_set_state(State.CHAR_LIST_READY, "Received %d character(s)." % characters.size())
 		character_list_received.emit(characters)
+		return
+
+	if opcode == profile.get_opcode("HC_ACCEPT_MAKECHAR"):
+		var made := RAthenaPackets.decode_hc_accept_makechar(profile, pkt)
+		var pending := _pending_create_slot
+		_pending_create_slot = -1
+		if not made.get("ok", false):
+			character_create_result.emit(false, "Malformed character creation reply.", pending)
+			return
+		var new_char: Dictionary = made["character"]
+		characters.append(new_char)
+		character_list_received.emit(characters)
+		character_create_result.emit(true, "Created %s." % str(new_char.get("name", "")), int(new_char.get("slot", pending)))
+		return
+
+	if opcode == profile.get_opcode("HC_REFUSE_MAKECHAR"):
+		var refused := RAthenaPackets.decode_hc_refuse_makechar(pkt)
+		var failed_slot := _pending_create_slot
+		_pending_create_slot = -1
+		character_create_result.emit(false, str(refused.get("message", "Character creation denied.")), failed_slot)
 		return
 
 	if opcode == profile.get_opcode("HC_REFUSE_ENTER"):

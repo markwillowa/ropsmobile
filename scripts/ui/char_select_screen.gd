@@ -4,8 +4,16 @@ extends Control
 
 signal character_selected(slot: int)
 signal back_requested()
+## sex: 0 = female, 1 = male (rAthena SEX_FEMALE / SEX_MALE).
+signal create_character_requested(slot: int, char_name: String, hair_style: int, hair_color: int, sex: int)
 
 const SLOTS_PER_PAGE := 6
+const HAIR_STYLE_MIN := 1
+const HAIR_STYLE_MAX := 23
+const HAIR_COLOR_MIN := 0
+const HAIR_COLOR_MAX := 8
+const NAME_MIN_LEN := 4
+const NAME_MAX_BYTES := 23
 
 var _characters: Array = []
 var _chars_by_slot: Dictionary = {}
@@ -13,6 +21,21 @@ var _max_slots: int = 9
 var _current_page: int = 0
 var _selected_slot: int = -1
 var _slot_buttons: Array[Button] = []
+
+# Create-character dialog (built in code so the .tscn stays untouched)
+var _create_overlay: Control
+var _create_title: Label
+var _create_name: LineEdit
+var _create_male_btn: Button
+var _create_female_btn: Button
+var _create_style_label: Label
+var _create_color_label: Label
+var _create_status: Label
+var _create_confirm_btn: Button
+var _create_slot: int = -1
+var _create_sex: int = 1
+var _create_hair_style: int = HAIR_STYLE_MIN
+var _create_hair_color: int = HAIR_COLOR_MIN
 
 @onready var window_panel: PanelContainer = $CenterContainer/WindowPanel
 @onready var slot_count_label: Label = $CenterContainer/WindowPanel/VBox/HeaderBar/Margin/HBox/SlotsCountLabel
@@ -47,6 +70,7 @@ func _ready() -> void:
 	prev_page_btn.pressed.connect(func(): _change_page(-1))
 	next_page_btn.pressed.connect(func(): _change_page(1))
 	_create_slot_buttons()
+	_build_create_dialog()
 	_refresh_page()
 
 
@@ -62,6 +86,10 @@ func set_characters(chars: Array, max_slots: int = 9) -> void:
 		_chars_by_slot[slot] = ch
 		if _selected_slot == -1:
 			_selected_slot = slot
+
+	# With no characters, pre-select slot #1 so Create Character is ready to tap.
+	if _selected_slot == -1:
+		_selected_slot = 0
 
 	slot_count_label.text = "%d / %d Slots" % [_characters.size(), _max_slots]
 	_refresh_page()
@@ -119,7 +147,12 @@ func _refresh_page() -> void:
 
 
 func _on_grid_slot_tapped(local_idx: int) -> void:
-	_selected_slot = _current_page * SLOTS_PER_PAGE + local_idx
+	var slot_idx := _current_page * SLOTS_PER_PAGE + local_idx
+	# Tapping an already-selected empty slot opens the create dialog straight away.
+	if slot_idx == _selected_slot and not _chars_by_slot.has(slot_idx):
+		open_create_dialog(slot_idx)
+		return
+	_selected_slot = slot_idx
 	_refresh_page()
 	_refresh_details()
 
@@ -138,8 +171,14 @@ func _refresh_details() -> void:
 		val_int.text = "—"
 		val_dex.text = "—"
 		val_luk.text = "—"
-		hint_label.text = "Slot #%d is empty. Select an existing character to enter the world." % (_selected_slot + 1)
-		enter_button.disabled = true
+		if _selected_slot < 0:
+			hint_label.text = "Select a slot."
+			enter_button.text = "Enter World"
+			enter_button.disabled = true
+			return
+		hint_label.text = "Slot #%d is empty. Tap Create Character to make a new adventurer here." % (_selected_slot + 1)
+		enter_button.text = "Create Character"
+		enter_button.disabled = false
 		return
 
 	var ch: Dictionary = _chars_by_slot[_selected_slot]
@@ -158,6 +197,7 @@ func _refresh_details() -> void:
 	val_dex.text = str(int(stats.get("dex", 1)))
 	val_luk.text = str(int(stats.get("luk", 1)))
 
+	enter_button.text = "Enter World"
 	hint_label.text = "Slot #%d ready — tap Enter World to spawn on %s." % [_selected_slot + 1, val_map.text]
 	enter_button.disabled = false
 
@@ -166,6 +206,194 @@ func _on_enter_pressed() -> void:
 	if _chars_by_slot.has(_selected_slot):
 		enter_button.disabled = true
 		character_selected.emit(_selected_slot)
+	elif _selected_slot >= 0 and _selected_slot < _max_slots:
+		open_create_dialog(_selected_slot)
+
+
+func open_create_dialog(slot: int) -> void:
+	_create_slot = slot
+	_create_title.text = "New Character — Slot #%d" % (slot + 1)
+	_create_name.text = ""
+	_create_status.text = ""
+	_create_confirm_btn.disabled = false
+	_refresh_create_dialog()
+	_create_overlay.visible = true
+	_create_name.grab_focus()
+
+
+func close_create_dialog() -> void:
+	_create_overlay.visible = false
+	_create_slot = -1
+
+
+## Called by Main with the char server's answer to CH_MAKE_CHAR.
+func on_create_result(ok: bool, message: String, slot: int) -> void:
+	if ok:
+		close_create_dialog()
+		if slot >= 0:
+			_selected_slot = slot
+			_current_page = floori(float(slot) / SLOTS_PER_PAGE)
+			_refresh_page()
+			_refresh_details()
+		hint_label.text = message
+		return
+	_create_confirm_btn.disabled = false
+	if _create_overlay.visible:
+		_create_status.text = message
+	else:
+		hint_label.text = message
+
+
+func _on_create_confirm() -> void:
+	var char_name := _create_name.text.strip_edges()
+	if char_name.length() < NAME_MIN_LEN:
+		_create_status.text = "Name must be at least %d characters." % NAME_MIN_LEN
+		return
+	if char_name.to_utf8_buffer().size() > NAME_MAX_BYTES:
+		_create_status.text = "Name is too long (max %d characters)." % NAME_MAX_BYTES
+		return
+	_create_status.text = "Creating..."
+	_create_confirm_btn.disabled = true
+	create_character_requested.emit(_create_slot, char_name, _create_hair_style, _create_hair_color, _create_sex)
+
+
+func _step_hair_style(delta: int) -> void:
+	_create_hair_style = wrapi(_create_hair_style + delta, HAIR_STYLE_MIN, HAIR_STYLE_MAX + 1)
+	_refresh_create_dialog()
+
+
+func _step_hair_color(delta: int) -> void:
+	_create_hair_color = wrapi(_create_hair_color + delta, HAIR_COLOR_MIN, HAIR_COLOR_MAX + 1)
+	_refresh_create_dialog()
+
+
+func _set_create_sex(sex: int) -> void:
+	_create_sex = sex
+	_refresh_create_dialog()
+
+
+func _refresh_create_dialog() -> void:
+	_create_style_label.text = "Style %d" % _create_hair_style
+	_create_color_label.text = "Color %d" % _create_hair_color
+	if _create_sex == 1:
+		RopsTheme.style_primary_button(_create_male_btn, 6)
+		RopsTheme.style_secondary_button(_create_female_btn, 6)
+	else:
+		RopsTheme.style_secondary_button(_create_male_btn, 6)
+		RopsTheme.style_primary_button(_create_female_btn, 6)
+
+
+func _build_create_dialog() -> void:
+	_create_overlay = Control.new()
+	_create_overlay.name = "CreateOverlay"
+	_create_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_create_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_create_overlay.visible = false
+	add_child(_create_overlay)
+
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.55)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_create_overlay.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_create_overlay.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(460, 0)
+	RopsTheme.style_parchment_panel(panel)
+	center.add_child(panel)
+
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 22)
+	panel.add_child(margin)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	margin.add_child(vbox)
+
+	_create_title = Label.new()
+	_create_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_create_title.add_theme_font_override("font", RopsTheme.serif_font())
+	_create_title.add_theme_font_size_override("font_size", 22)
+	_create_title.add_theme_color_override("font_color", RopsTheme.COL_INK_DARK)
+	vbox.add_child(_create_title)
+
+	vbox.add_child(_make_field_label("Name"))
+	_create_name = LineEdit.new()
+	_create_name.placeholder_text = "4-23 characters"
+	_create_name.max_length = NAME_MAX_BYTES
+	_create_name.custom_minimum_size = Vector2(0, 48)
+	RopsTheme.style_parchment_input(_create_name)
+	_create_name.text_submitted.connect(func(_t: String): _on_create_confirm())
+	vbox.add_child(_create_name)
+
+	vbox.add_child(_make_field_label("Sex"))
+	var sex_row := HBoxContainer.new()
+	sex_row.add_theme_constant_override("separation", 10)
+	_create_male_btn = _make_dialog_button("Male", sex_row)
+	_create_male_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_create_male_btn.pressed.connect(_set_create_sex.bind(1))
+	_create_female_btn = _make_dialog_button("Female", sex_row)
+	_create_female_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_create_female_btn.pressed.connect(_set_create_sex.bind(0))
+	vbox.add_child(sex_row)
+
+	vbox.add_child(_make_field_label("Hair"))
+	_create_style_label = _make_stepper_row(vbox, _step_hair_style)
+	_create_color_label = _make_stepper_row(vbox, _step_hair_color)
+
+	_create_status = Label.new()
+	_create_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_create_status.add_theme_color_override("font_color", RopsTheme.COL_PRIMARY_BTN)
+	vbox.add_child(_create_status)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 10)
+	var cancel_btn := _make_dialog_button("Cancel", btn_row)
+	cancel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	RopsTheme.style_secondary_button(cancel_btn, 6)
+	cancel_btn.pressed.connect(close_create_dialog)
+	_create_confirm_btn = _make_dialog_button("Create", btn_row)
+	_create_confirm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	RopsTheme.style_primary_button(_create_confirm_btn, 6)
+	_create_confirm_btn.pressed.connect(_on_create_confirm)
+	vbox.add_child(btn_row)
+
+
+func _make_field_label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_color_override("font_color", RopsTheme.COL_INK_MUTED)
+	return l
+
+
+func _make_dialog_button(text: String, parent: Control) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(56, 48)
+	parent.add_child(b)
+	return b
+
+
+func _make_stepper_row(parent: Control, step_fn: Callable) -> Label:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var minus := _make_dialog_button("<", row)
+	RopsTheme.style_secondary_button(minus, 6)
+	minus.pressed.connect(step_fn.bind(-1))
+	var value := Label.new()
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	value.add_theme_color_override("font_color", RopsTheme.COL_INK_DARK)
+	row.add_child(value)
+	var plus := _make_dialog_button(">", row)
+	RopsTheme.style_secondary_button(plus, 6)
+	plus.pressed.connect(step_fn.bind(1))
+	parent.add_child(row)
+	return value
 
 
 func _apply_theme() -> void:

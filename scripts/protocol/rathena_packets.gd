@@ -127,87 +127,7 @@ static func decode_hc_accept_enter(profile: ProtocolProfile, pkt: PackedByteArra
 	var stride := profile.char_info_stride
 	var chars: Array[Dictionary] = []
 	while r.remaining() >= stride:
-		var start_pos := r.position()
-		var char_id := r.read_u32()
-		var base_exp := r.read_u64() if stride >= 147 else r.read_u32()
-		var zeny := r.read_u32()
-		var job_exp := r.read_u64() if stride >= 147 else r.read_u32()
-		var job_level := r.read_u32()
-		r.skip(8) # opt1, opt2
-		var option := r.read_u32()
-		var karma := r.read_u32()
-		var manner := r.read_u32()
-		var status_point := r.read_u16()
-		var hp := r.read_u64() if profile.char_info_64bit_hpsp else (r.read_u32() if stride >= 155 else r.read_u16())
-		var max_hp := r.read_u64() if profile.char_info_64bit_hpsp else (r.read_u32() if stride >= 155 else r.read_u16())
-		var sp := r.read_u64() if profile.char_info_64bit_hpsp else r.read_u16()
-		var max_sp := r.read_u64() if profile.char_info_64bit_hpsp else r.read_u16()
-		var speed := r.read_u16()
-		var job := r.read_u16()
-		var head := r.read_u16()
-		var body := r.read_u16() if stride >= 155 else 0
-		var weapon := r.read_u16()
-		var base_level := r.read_u16()
-		var sp_point := r.read_u16()
-		var accessory := r.read_u16()
-		var shield := r.read_u16()
-		var accessory2 := r.read_u16()
-		var accessory3 := r.read_u16()
-		var headpalette := r.read_u16()
-		var bodypalette := r.read_u16()
-		var char_name := r.read_fixed_string(24)
-		var str_stat := r.read_u8()
-		var agi_stat := r.read_u8()
-		var vit_stat := r.read_u8()
-		var int_stat := r.read_u8()
-		var dex_stat := r.read_u8()
-		var luk_stat := r.read_u8()
-		# CHARACTER_INFO (PACKETVER >= 20081217): uint8 CharNum, uint8 hairColor,
-		# int16 bIsChangedCharName, then mapName[16]. Reading only one byte here
-		# shifted mapName by 2 bytes and left it empty.
-		var slot := r.read_u8()
-		var _hair_color := r.read_u8()
-		var rename_flag := r.read_u16()
-		var map_name := ""
-		if stride - (r.position() - start_pos) >= 16:
-			map_name = r.read_fixed_string(16)
-		var consumed := r.position() - start_pos
-		if consumed < stride:
-			r.skip(stride - consumed)
-
-		chars.append({
-			"char_id": char_id,
-			"base_exp": base_exp,
-			"zeny": zeny,
-			"job_exp": job_exp,
-			"job_level": job_level,
-			"option": option,
-			"karma": karma,
-			"manner": manner,
-			"status_point": status_point,
-			"hp": hp,
-			"max_hp": max_hp,
-			"sp": sp,
-			"max_sp": max_sp,
-			"speed": speed,
-			"job": job,
-			"head": head,
-			"body": body,
-			"weapon": weapon,
-			"base_level": base_level,
-			"sp_point": sp_point,
-			"accessory": accessory,
-			"shield": shield,
-			"accessory2": accessory2,
-			"accessory3": accessory3,
-			"headpalette": headpalette,
-			"bodypalette": bodypalette,
-			"name": char_name,
-			"stats": {"str": str_stat, "agi": agi_stat, "vit": vit_stat, "int": int_stat, "dex": dex_stat, "luk": luk_stat},
-			"slot": slot,
-			"rename_flag": rename_flag,
-			"map_name": map_name,
-		})
+		chars.append(decode_character_info(profile, r, stride))
 
 	return {
 		"ok": not r.has_error(),
@@ -215,6 +135,128 @@ static func decode_hc_accept_enter(profile: ProtocolProfile, pkt: PackedByteArra
 		"available_slots": available_slots,
 		"characters": chars,
 	}
+
+
+## Decodes one CHARACTER_INFO record (stride bytes) at the reader position.
+static func decode_character_info(profile: ProtocolProfile, r: ByteReader, stride: int) -> Dictionary:
+	var start_pos := r.position()
+	var char_id := r.read_u32()
+	var base_exp := r.read_u64() if stride >= 147 else r.read_u32()
+	var zeny := r.read_u32()
+	var job_exp := r.read_u64() if stride >= 147 else r.read_u32()
+	var job_level := r.read_u32()
+	r.skip(8) # opt1, opt2
+	var option := r.read_u32()
+	var karma := r.read_u32()
+	var manner := r.read_u32()
+	var status_point := r.read_u16()
+	var hp := r.read_u64() if profile.char_info_64bit_hpsp else (r.read_u32() if stride >= 155 else r.read_u16())
+	var max_hp := r.read_u64() if profile.char_info_64bit_hpsp else (r.read_u32() if stride >= 155 else r.read_u16())
+	var sp := r.read_u64() if profile.char_info_64bit_hpsp else r.read_u16()
+	var max_sp := r.read_u64() if profile.char_info_64bit_hpsp else r.read_u16()
+	var speed := r.read_u16()
+	var job := r.read_u16()
+	var head := r.read_u16()
+	var body := r.read_u16() if stride >= 155 else 0
+	var weapon := r.read_u16()
+	var base_level := r.read_u16()
+	var sp_point := r.read_u16()
+	var accessory := r.read_u16()
+	var shield := r.read_u16()
+	var accessory2 := r.read_u16()
+	var accessory3 := r.read_u16()
+	var headpalette := r.read_u16()
+	var bodypalette := r.read_u16()
+	var char_name := r.read_fixed_string(24)
+	var str_stat := r.read_u8()
+	var agi_stat := r.read_u8()
+	var vit_stat := r.read_u8()
+	var int_stat := r.read_u8()
+	var dex_stat := r.read_u8()
+	var luk_stat := r.read_u8()
+	# CHARACTER_INFO (PACKETVER >= 20081217): uint8 CharNum, uint8 hairColor,
+	# int16 bIsChangedCharName, then mapName[16]. Reading only one byte here
+	# shifted mapName by 2 bytes and left it empty.
+	var slot := r.read_u8()
+	var _hair_color := r.read_u8()
+	var rename_flag := r.read_u16()
+	var map_name := ""
+	if stride - (r.position() - start_pos) >= 16:
+		map_name = r.read_fixed_string(16)
+	var consumed := r.position() - start_pos
+	if consumed < stride:
+		r.skip(stride - consumed)
+
+	return {
+		"char_id": char_id,
+		"base_exp": base_exp,
+		"zeny": zeny,
+		"job_exp": job_exp,
+		"job_level": job_level,
+		"option": option,
+		"karma": karma,
+		"manner": manner,
+		"status_point": status_point,
+		"hp": hp,
+		"max_hp": max_hp,
+		"sp": sp,
+		"max_sp": max_sp,
+		"speed": speed,
+		"job": job,
+		"head": head,
+		"body": body,
+		"weapon": weapon,
+		"base_level": base_level,
+		"sp_point": sp_point,
+		"accessory": accessory,
+		"shield": shield,
+		"accessory2": accessory2,
+		"accessory3": accessory3,
+		"headpalette": headpalette,
+		"bodypalette": bodypalette,
+		"name": char_name,
+		"stats": {"str": str_stat, "agi": agi_stat, "vit": vit_stat, "int": int_stat, "dex": dex_stat, "luk": luk_stat},
+		"slot": slot,
+		"rename_flag": rename_flag,
+		"map_name": map_name,
+	}
+
+
+## HC_ACCEPT_MAKECHAR (0x0B6F / 0x006D): opcode + one CHARACTER_INFO.
+static func decode_hc_accept_makechar(profile: ProtocolProfile, pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var stride := profile.char_info_stride
+	if r.remaining() < stride:
+		return {"ok": false, "character": {}}
+	var ch := decode_character_info(profile, r, stride)
+	return {"ok": not r.has_error(), "character": ch}
+
+
+## HC_REFUSE_MAKECHAR (0x006E). Codes from char_clif.cpp chclif_createnewchar_refuse.
+static func decode_hc_refuse_makechar(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var code := r.read_u8()
+	var msg := "Character creation denied."
+	match code:
+		0x00: msg = "That character name is already taken."
+		0x01: msg = "Character creation refused: age restriction."
+		0x02: msg = "Symbols are not allowed in character names."
+		0x03: msg = "This character slot is not available."
+	return {"ok": not r.has_error(), "error_code": code, "message": msg}
+
+
+## CH_MAKE_CHAR 0x0A39 (PACKETVER >= 20151001), 36 bytes:
+## name[24], slot u8, hair_color u16, hair_style u16, job u32, sex u8 (0 = female, 1 = male).
+static func encode_ch_make_char(profile: ProtocolProfile, char_name: String, slot: int, hair_color: int, hair_style: int, sex: int, job: int = 0) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CH_MAKE_CHAR"))
+	w.write_fixed_string(char_name, 24)
+	w.write_u8(slot)
+	w.write_u16(hair_color)
+	w.write_u16(hair_style)
+	w.write_u32(job)
+	w.write_u8(sex)
+	return w.to_bytes()
 
 
 static func decode_hc_refuse_enter(pkt: PackedByteArray) -> Dictionary:

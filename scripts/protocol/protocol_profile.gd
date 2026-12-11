@@ -152,6 +152,9 @@ static func create_rathena_20211103_pinned() -> ProtocolProfile:
 	p.register_packet("HC_ACCEPT_ENTER_NEO_LIST", 0x099D, -1)
 	p.register_packet("HC_REFUSE_ENTER", 0x006C, 3)
 	p.register_packet("CH_SELECT_CHAR", 0x0066, 3)
+	p.register_packet("CH_MAKE_CHAR", 0x0A39, 36)          # packets.hpp PACKETVER >= 20151001
+	p.register_packet("HC_ACCEPT_MAKECHAR", 0x0B6F, 177)   # PACKETVER_RE_NUM >= 20211103
+	p.register_packet("HC_REFUSE_MAKECHAR", 0x006E, 3)
 	p.register_packet("HC_NOTIFY_ZONESVR", 0x0AC5, 156)
 	p.register_packet("HC_NOTIFY_ZONESVR_LEGACY", 0x0071, 28)
 
@@ -227,6 +230,7 @@ static func create_unverified_reference_20180620() -> ProtocolProfile:
 	p.zc_ack_touseskill_32bit_items = false
 
 	p.register_packet("CZ_ENTER", 0x0436, 19)
+	p.register_packet("HC_ACCEPT_MAKECHAR", 0x006D, 157)
 	p.register_packet("ZC_SKILLINFO_LIST", 0x010F, -1)
 	p.register_packet("ZC_SKILLINFO_UPDATE", 0x010E, 11)
 	p.register_packet("ZC_ADD_SKILL", 0x0111, 39)
