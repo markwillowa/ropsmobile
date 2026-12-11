@@ -135,11 +135,14 @@ Expected coverage:
 
 ---
 
-### Step 6: Offline Authorized Asset Import (Optional Visual Upgrade)
+### Step 6: Where to Place Ragnarok Online Files (Offline Asset Import)
 
 This client does **not** bundle `.grf` archives or include a runtime GRF loader:
-- **3D Maps**: Convert your authorized `.gnd` + `.rsm` + textures offline (e.g. via Blender / BrowEdit export to `.glb` with embedded PNG textures) into `assets/maps/<map_name>.glb`, aligned to `1.0` Godot unit = `1` RO cell (`GridCoords.CELL_SIZE`).
-- **2D Character Sprites**: Export authorized `.spr` + `.act` frames offline into an orthographic PNG sprite sheet (`4x3` or `8xN` frames) under `assets/sprites/` and assign it to `SpriteActor`'s `Sprite3D` texture with `Nearest` filtering.
+
+- **Raw RO client files / GRFs (never bundled into APK)**: place `data.grf`, `rdata.grf`, or extracted `.gnd`/`.rsm`/`.gat`/`.rsw`/`.spr`/`.act`/`.bmp`/`.tga` files inside `raw_assets/`. That folder has a `.gdignore` file and is listed in `.gitignore` so Godot never imports or exports it and Git never commits it.
+- **Converted 3D Maps**: convert your authorized `.gnd` + `.rsm` + textures offline (e.g. via Blender / BrowEdit export to `.glb` with embedded PNG textures) into `assets/maps/<map_name>.glb`, aligned to `1.0` Godot unit = `1` RO cell (`GridCoords.CELL_SIZE`).
+- **Converted 2D Character Sprites**: export authorized `.spr` + `.act` frames offline into an orthographic PNG sprite sheet (`4x3` or `8xN` frames) under `assets/sprites/` and assign it to `SpriteActor`'s `Sprite3D` texture with `Nearest` filtering.
+- **Skill / UI Icons**: place converted PNG icons under `assets/icons/`.
 
 ---
 

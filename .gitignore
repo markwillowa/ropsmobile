@@ -15,3 +15,10 @@ config/local_server.cfg
 # Cloned upstream rAthena emulator source
 rathena/
 
+# Raw RO client files / GRFs for offline conversion (never bundled in APK)
+raw_assets/*
+!raw_assets/.gdignore
+!raw_assets/README.txt
+*.grf
+*.gpf
+

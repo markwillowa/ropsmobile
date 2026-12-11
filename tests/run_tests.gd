@@ -162,6 +162,13 @@ func _test_packet_codecs() -> void:
 	var cz_2018 := RAthenaPackets.encode_cz_enter(prof, 2000001, 150001, 111, 500, 1)
 	_assert_eq(cz_2018.size(), 19, "CZ_ENTER 20180620 must be 19 bytes")
 
+	var dec_02eb := RAthenaPackets.decode_zc_accept_enter(prof, _build_zc_accept_enter_02eb(156, 191, 4))
+	_assert(dec_02eb["ok"], "Decode 0x02EB ok")
+	_assert_eq(dec_02eb["x"], 156, "Decode 0x02EB x")
+	var dec_0a18 := RAthenaPackets.decode_zc_accept_enter(prof, _build_zc_accept_enter_0a18(120, 80, 2))
+	_assert(dec_0a18["ok"], "Decode 0x0A18 ok")
+	_assert_eq(dec_0a18["y"], 80, "Decode 0x0A18 y")
+
 	var use_skill := RAthenaPackets.encode_cz_use_skill(prof, 5, 3, 2000001)
 	_assert_eq(use_skill.size(), 10, "CZ_USE_SKILL must be 10 bytes")
 	var ground_skill := RAthenaPackets.encode_cz_use_skill_toground(prof, 18, 4, 160, 192)
@@ -203,7 +210,7 @@ func _test_session_full_flow_and_reconciliation() -> void:
 	_assert_eq(session.state, GameSession.State.LOADING_MAP, "Connected to map server port 5121")
 	_assert_eq(mock.last_port, 5121, "Map server port 5121")
 
-	mock.push_server_bytes(_build_zc_accept_enter_0a18(156, 191, 4))
+	mock.push_server_bytes(_build_zc_accept_enter_02eb(156, 191, 4))
 	_assert_eq(session.state, GameSession.State.IN_GAME, "State is IN_GAME after ZC_ACCEPT_ENTER")
 	_assert_eq(session.current_map, "prontera.gat", "Confirmed map name")
 	_assert_eq(session.confirmed_pos, Vector2i(156, 191), "Confirmed spawn coordinates")
@@ -250,6 +257,7 @@ func _test_session_full_flow_and_reconciliation() -> void:
 	_assert_eq(cast_events.size(), 2, "Cast rejection emitted")
 	_assert(not cast_events[1]["ok"], "Rejection reported ok=false")
 	_assert(str(cast_events[1]["msg"]).contains("SP"), "Insufficient SP message shown")
+	session.free()
 
 
 func _test_session_20211103_pinned_flow() -> void:
@@ -299,6 +307,7 @@ func _test_session_20211103_pinned_flow() -> void:
 	mock.push_server_bytes(_build_zc_ack_touseskill_14(5, 1))
 	_assert_eq(fail_events.size(), 1, "20211103 14-byte 0x0110 parsed")
 	_assert(not fail_events[0]["ok"], "14-byte 0x0110 marks cast failure")
+	session.free()
 
 
 func _test_session_refused_login_and_resume_drop() -> void:
@@ -328,6 +337,8 @@ func _test_session_refused_login_and_resume_drop() -> void:
 	s2.on_app_resumed()
 	_assert_eq(s2.state, GameSession.State.RECONNECT_REQUIRED, "Resume with dropped socket transitions to RECONNECT_REQUIRED")
 	_assert_eq(reconnects.size(), 1, "Reconnect prompt emitted")
+	session.free()
+	s2.free()
 
 
 # --- Synthetic binary fixture builders ---

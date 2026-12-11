@@ -469,7 +469,7 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 			transport.close("")
 		return
 
-	if opcode == profile.get_opcode("ZC_ACCEPT_ENTER") or opcode == profile.get_opcode("ZC_ACCEPT_ENTER_LEGACY"):
+	if opcode == profile.get_opcode("ZC_ACCEPT_ENTER") or opcode == profile.get_opcode("ZC_ACCEPT_ENTER_2015") or opcode == profile.get_opcode("ZC_ACCEPT_ENTER_LEGACY"):
 		var enter := RAthenaPackets.decode_zc_accept_enter(profile, pkt)
 		if not enter.get("ok", false):
 			_set_error("Malformed ZC_ACCEPT_ENTER packet.")

@@ -141,6 +141,7 @@ static func create_rathena_20211103_pinned() -> ProtocolProfile:
 	p.register_packet("CZ_ENTER", 0x0436, 23)
 	p.register_packet("ZC_AID", 0x0283, 6)
 	p.register_packet("ZC_ACCEPT_ENTER", 0x02EB, 13)
+	p.register_packet("ZC_ACCEPT_ENTER_2015", 0x0A18, 14)
 	p.register_packet("ZC_ACCEPT_ENTER_LEGACY", 0x0073, 11)
 	p.register_packet("CZ_NOTIFY_ACTORINIT", 0x007D, 2)
 	p.register_packet("CZ_REQUEST_TIME", 0x0360, 6)
