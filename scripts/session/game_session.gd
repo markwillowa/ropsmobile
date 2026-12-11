@@ -63,7 +63,7 @@ var state: int = State.DISCONNECTED
 var status_text: String = "Disconnected"
 
 ## Session credentials/routing (never logged)
-var _login_host: String = "127.0.0.1"
+var _login_host: String = "52.63.183.124"
 var _login_port: int = 6900
 var _pending_username: String = ""
 var _pending_password: String = ""

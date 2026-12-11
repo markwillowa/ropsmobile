@@ -268,7 +268,7 @@ text = "Server Host"
 custom_minimum_size = Vector2(260, 40)
 layout_mode = 2
 size_flags_horizontal = 3
-text = "127.0.0.1"
+text = "52.63.183.124"
 
 [node name="PortLbl" type="Label" parent="SettingsOverlay/CenterContainer/SettingsPanel/Margin/VBox/Form"]
 layout_mode = 2

@@ -9,7 +9,7 @@ signal server_select_cancelled()
 
 const PREFS_PATH := "user://client_prefs.cfg"
 
-var _host: String = "127.0.0.1"
+var _host: String = "52.63.183.124"
 var _port: int = 6900
 var _profile: ProtocolProfile = null
 var _servers: Array = []

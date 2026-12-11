@@ -277,7 +277,7 @@ static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 ## Returns { "ok": bool, "profile": ProtocolProfile, "endpoint": Dictionary, "error": String }.
 static func load_with_config_file(cfg_path: String) -> Dictionary:
 	var profile := create_rathena_20211103_pinned()
-	var endpoint := {"host": "127.0.0.1", "login_port": 6900}
+	var endpoint := {"host": "52.63.183.124", "login_port": 6900}
 	if not FileAccess.file_exists(cfg_path):
 		return {"ok": false, "profile": profile, "endpoint": endpoint, "error": "Config file not found: %s" % cfg_path}
 
@@ -297,7 +297,7 @@ static func load_with_config_file(cfg_path: String) -> Dictionary:
 			"error": "No packet tables for PACKETVER %d. Generate them with tools/packetgen (see README) and add a profile." % pv,
 		}
 
-	endpoint["host"] = str(cfg.get_value("server", "host", "127.0.0.1"))
+	endpoint["host"] = str(cfg.get_value("server", "host", "52.63.183.124"))
 	endpoint["login_port"] = int(cfg.get_value("server", "login_port", 6900))
 
 	profile.profile_name = str(cfg.get_value("protocol", "profile_name", profile.profile_name))

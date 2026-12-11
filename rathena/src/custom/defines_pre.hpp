@@ -9,6 +9,7 @@
  * For detailed guidance on these check http://rathena.org/wiki/SRC/config/
  **/
 
-
+// Enable Pre-Renewal mode (disables Renewal formulas and loads db/pre-re + npc/pre-re)
+#define PRERE
 
 #endif /* CONFIG_CUSTOM_DEFINES_PRE_HPP */
