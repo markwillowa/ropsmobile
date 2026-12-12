@@ -50,9 +50,6 @@ signal friends_updated(friends: Array)
 signal ping_updated(ping_ms: int)
 signal session_error(message: String)
 signal reconnect_prompted(reason: String)
-## The app went to the background or is closing while logged in: the session was closed and the
-## player must log in again.
-signal logged_out_by_app_exit(reason: String)
 ## Other units on the map (monsters, NPCs, other players). unit is the decoded entry dictionary
 ## from RAthenaPackets.decode_zc_unit_entry; "id" is the key the other unit signals use.
 signal unit_appeared(unit: Dictionary)
@@ -140,9 +137,6 @@ var _keepalive_elapsed: float = 0.0
 var _awaiting_resume_pong: bool = false
 var _resume_pong_elapsed: float = 0.0
 var _was_paused_in_game: bool = false
-## Leaving the app (Home, switching apps, screen off) or closing it logs out; coming back shows the
-## login screen. Off only for tests that drive pause/resume by hand.
-var logout_on_app_exit: bool = true
 
 
 func _init(p_profile: ProtocolProfile = null, p_transport: ClientTransport = null) -> void:
@@ -207,28 +201,12 @@ func step(delta: float) -> void:
 
 
 func _notification(what: int) -> void:
-	# APPLICATION_PAUSED is the phone OS sending the app to the background; window focus changes
-	# (notification shade, another desktop window) only run the resume check below.
-	if what == NOTIFICATION_APPLICATION_PAUSED:
-		on_app_exit("You left the app. Please log in again.")
-	elif what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		on_app_exit("The app was closed. Please log in again.")
-	elif what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+	# Going to the background keeps the session (the resume check below runs on return). A force
+	# stop kills the process: the server drops the connection and the next launch starts at login.
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		on_app_paused()
 	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
 		on_app_resumed()
-
-
-## Closes the connection and forgets the account session, so the next screen is the login screen.
-## Does nothing when not logged in (or logout_on_app_exit is off).
-func on_app_exit(reason: String) -> void:
-	if not logout_on_app_exit or state == State.DISCONNECTED or state == State.ERROR:
-		return
-	print("[GameSession] logged out: app sent to the background or closed")
-	_was_paused_in_game = false
-	disconnect_session(reason)
-	reset_session_data()
-	logged_out_by_app_exit.emit(reason)
 
 
 func on_app_paused() -> void:

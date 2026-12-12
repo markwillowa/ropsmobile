@@ -6,7 +6,7 @@ extends Control
 signal direction_changed(dir: Vector2)
 signal stick_released()
 
-@export var deadzone: float = 0.16
+@export var deadzone: float = 0.12
 @export var knob_radius_ratio: float = 0.28
 
 var output_vector := Vector2.ZERO
@@ -17,7 +17,7 @@ var _knob_offset := Vector2.ZERO
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(148, 148)
+	custom_minimum_size = Vector2(220, 220)
 
 
 func _gui_input(event: InputEvent) -> void:

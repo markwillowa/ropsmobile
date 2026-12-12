@@ -82,6 +82,16 @@ func _installed_info(map_name: String) -> Dictionary:
 	return parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 
 
+## Marks a map's files as unchecked so the next request_map downloads them again (used when the
+## files on the device could not be read).
+func forget(map_name: String) -> void:
+	var info := _installed_info(map_name)
+	for rel in info.get("files", []):
+		_verified.erase(str(rel))
+	DirAccess.remove_absolute(map_dir(map_name) + "/installed.json")
+	_save_verified()
+
+
 ## Stops waiting for the current map; downloads still in flight are ignored when they finish.
 func cancel() -> void:
 	_generation += 1

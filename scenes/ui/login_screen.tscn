@@ -150,12 +150,12 @@ horizontal_alignment = 1
 layout_mode = 2
 theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
 theme_override_font_sizes/font_size = 13
-text = "Account ID"
+text = "Username"
 
 [node name="UserInput" type="LineEdit" parent="CenterBox/LoginCard/Margin/VBox"]
 custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
-placeholder_text = "Test account ID"
+placeholder_text = "Username"
 
 [node name="PassLabel" type="Label" parent="CenterBox/LoginCard/Margin/VBox"]
 layout_mode = 2
@@ -172,7 +172,7 @@ secret = true
 [node name="RememberCheck" type="CheckBox" parent="CenterBox/LoginCard/Margin/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
-text = "Remember ID"
+text = "Remember username"
 
 [node name="ButtonRow" type="HBoxContainer" parent="CenterBox/LoginCard/Margin/VBox"]
 layout_mode = 2

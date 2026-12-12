@@ -416,14 +416,15 @@ On a physical Android phone, with the test server running:
 3. Tap the ground → the character walks only after the server confirms; tapping HUD buttons does not move it.
 4. Open **Skills** → tap a skill → **Assign to Hotbar** → cast it → the server's result (or its rejection,
    e.g. not enough SP) is shown.
-5. Switch away from the app (Home, another app, screen off) and back, or close and reopen it → the login
-   screen shows "You left the app. Please log in again." (the session was closed on the server).
+5. Switch away from the app and back → the session resumes, or a **Reconnect** prompt appears. Force stop
+   the app and open it again → the login screen.
 6. With player sheets on the resource server (sections 10.4 and 12): your character is the real Novice sprite
    (it may show a stand-in for a moment on first launch while the sheet downloads) and turns to face the
    way it walks. Rotate the camera: it keeps facing the same way on the map. Character Select and Create
    Character show the same sprite.
-7. Push the joystick: the character walks that way (relative to the camera), and keeps walking while the
-   stick is held. Releasing stops it after the current step.
+7. Push the joystick: the character walks one tile that way (relative to the camera), and keeps walking tile
+   by tile while the stick is held. Releasing stops it after the current tile. Tapping the ground walks
+   straight to that tile.
 8. Walk to a field with monsters (for example `prt_fild08`), with monster sheets installed (section 10.5):
    monsters appear with their names, walk around, play attack/hurt when you fight, and play their death
    animation before disappearing. Without sheets they are red stand-in figures.
@@ -1168,14 +1169,13 @@ Sheets of a map's units are released from memory when you leave the map.
 stay after the app restarts. They are removed only when the app is uninstalled, or when a `max_cache_mb` limit
 is set and reached.
 
-### 12.6.1 Leaving the app logs out (since 2026-12-12)
+### 12.6.1 Leaving the app and force stop
 
-When Android sends the app to the background (Home, switching apps, screen off) or the app is closed (Back,
-the window's close button), `GameSession.on_app_exit()` closes the server connection and forgets the account
-session, and the app goes back to the login screen with "You left the app. Please log in again." (or "The app
-was closed..."). A map that was loading is stopped. Pulling down the notification shade or a desktop window
-losing focus does not log out (only the OS "paused" event does). The password is never stored, so coming back
-always needs it; **Remember ID** still fills in the user name.
+Going to the background (Home, switching apps, screen off) keeps you logged in: on return the app checks the
+connection and shows **Reconnect** if the server dropped it. A **force stop** (Settings > Apps > Force stop, or
+swiping the app away when Android kills it) ends the process: the server closes the session when the
+connection drops, and the next launch starts at the login screen. The password is never stored; **Remember
+username** fills in the user name.
 
 ### 12.7 Android
 
@@ -1315,21 +1315,41 @@ exactly as before, so server coordinates land where they always did. RSW positio
 
 1. On a map change the loading screen shows **Preparing <map>**: `MapCache` reads `maps/manifest.json` and
    `models/manifest.json`, downloads the map's files and the shared models it needs (only those missing or
-   changed), with a **byte** progress bar, MB, and Retry / Continue on failure. Each file is checked (size and
-   SHA-256) before it replaces the old copy. Files go to `user://maps/<map>/` and `user://models/`. If nothing
-   moves for 120 s (`MAP_STALL_SEC` in `main.gd`) the wait ends with Retry / Continue, so the screen can no
-   longer wait for ever. The log shows `[MapCache] <map>: cache check/download took N ms`.
+   changed), with a **byte** progress bar and MB. Each file is checked (size and SHA-256) before it replaces
+   the old copy. Files go to `user://maps/<map>/` and `user://models/`. **On a failure the app retries by
+   itself**: the screen shows the reason and "Retrying in 5 s..." (`MAP_RETRY_SEC` in `main.gd`) and tries
+   again until it works; there are no Retry / Continue buttons and no plain-ground fallback. Nothing moving
+   for 120 s (`MAP_STALL_SEC`) also counts as a failure. If the files on the phone can't be read when building,
+   they are marked unchecked and downloaded again. The log shows `[MapCache] <map>: cache check/download took
+   N ms`.
 2. `MapLoader` builds the world (the screen says **Building world...**, then **Loading models...**; the log
    shows `[MapLoader] <map>: terrain loaded in N ms`): the terrain GLB, each model GLB once (instances share meshes and materials),
    objects placed 40 per frame, the map's light and ambient, and a water plane where the map has water cells.
 3. `MapData` (from `walk.bin`) gives walkable cells, the terrain height under any point, tap picking on the
    terrain, and the path a walk follows: 8 directions, no diagonal past a blocked corner (rAthena's rule).
    Characters stand on the terrain and walk round walls; tapping a wall walks to the nearest open cell next to it;
-   the joystick stops in front of walls. The server still decides every move.
+   the joystick slides along walls or stops in front of them. The server still decides every move.
 4. The player, other players and monsters are re-placed on the terrain once the map is ready.
 
 Maps are downloaded only when entered (not at start-up). An installed map opens offline. A map the server doesn't
-have yet (only Prontera at first) falls back to the old plain ground with a note in the toast.
+have yet keeps retrying with "this map is not on the server yet" until it is built (13.2); a resource server
+that isn't configured at all still shows the plain ground.
+
+**Walking.** Tapping the ground walks to that tile (the server's path, round walls). The **joystick walks one
+tile at a time**: each step is one of 8 directions (the stick snapped to the nearest 45°, relative to the
+camera), and the next tile is asked for just before the current step ends (half the ping plus 80 ms), after
+the server confirmed the last one, so a held stick walks without pausing and a new direction takes effect on
+the next tile. A blocked tile slides to the neighbouring direction; a diagonal needs both tiles beside it open
+(rAthena's rule). Code: `GameWorld.step_move_from_joystick()`.
+
+**Camera.** By default it faces straight north with the player in the middle of the screen, looking down at
+50° in 3D perspective, as in the original client (it used to be turned 12°, which looked slanted). The
+rotate buttons (above the skill buttons) orbit it in 22.5° steps; **Camera** resets it to north.
+
+**HUD layout** (1280×720 design size, wider screens stretch): status card top left; minimap with FPS/ping
+and map name top right, with Menu / Skills / Camera / Log Out in a column beside it; a larger joystick
+(240 px) bottom left; bottom right the SKILLS button in the corner with the 6 hotbar slots on two arcs
+around it and the camera-rotate buttons above.
 
 `[resources] max_map_cache_mb` in `config/local_server.cfg` limits the space maps use on the phone (0 = no limit;
 the least recently used other maps are removed above it; shared models stay).
@@ -1342,8 +1362,8 @@ the least recently used other maps are removed above it; shared models stay).
 | `GND version 2.x is not supported` / `RSW version ...` | A newer format than listed in 13.1. Send the `map-info` output. |
 | `UNSUPPORTED (RSM2 ...)` models | Newer kRO models; they are left out of the map until RSM2 is supported. |
 | App: "Could not load prontera: this map is not on the server yet" | Build it (13.2), check `https://<host>:7338/maps/manifest.json` lists it. |
-| App stuck on "Checking cached resources..." for minutes (before 2026-12-12) | The app froze while cancelling a stalled download (HTTPRequest threads). Fixed: downloads are polled and time out after `timeout_s` seconds without data; the map wait gives up after 120 s with Retry / Continue. If it still takes long, the log lines `cache check/download took` and `terrain loaded in` say which step. |
-| App: "no answer from the resource server for 120 s" | The resource server stopped answering. Check it runs (`start_resource_server.bat`) and `https://<host>:7338/maps/manifest.json` opens. |
+| App stuck on "Checking cached resources..." for minutes (before 2026-12-12) | The app froze while cancelling a stalled download (HTTPRequest threads). Fixed: downloads are polled and time out after `timeout_s` seconds without data; after 120 s without progress the map download retries by itself. If it still takes long, the log lines `cache check/download took` and `terrain loaded in` say which step. |
+| App keeps "Retrying in 5 s..." with "no answer from the resource server for 120 s" | The resource server stopped answering. Check it runs (`start_resource_server.bat`) and `https://<host>:7338/maps/manifest.json` opens. |
 | App: "the server's map was built for another app version" | The app and the generator disagree on the map format version. Rebuild the map with the current `git pull`, or update the app. |
 | Textures mirrored / upside down, objects misplaced, lit from below | Not verifiable without the real client yet. Send a screenshot and the map name. |
 | Character floats or sinks | Send the map and cell. Heights come from the GAT; the ground mesh from the GND; they should agree. |

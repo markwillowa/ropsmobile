@@ -4,7 +4,7 @@ extends Control
 
 var player_cell := Vector2i(156, 191)
 var map_bounds := Vector2i(300, 300)
-var camera_yaw_deg: float = 12.0
+var camera_yaw_deg: float = 0.0
 
 
 func _ready() -> void:
@@ -12,7 +12,7 @@ func _ready() -> void:
 	custom_minimum_size = Vector2(124, 124)
 
 
-func set_player_state(cell: Vector2i, bounds: Vector2i = Vector2i(300, 300), yaw_deg: float = 12.0) -> void:
+func set_player_state(cell: Vector2i, bounds: Vector2i = Vector2i(300, 300), yaw_deg: float = 0.0) -> void:
 	player_cell = cell
 	map_bounds = Vector2i(maxi(bounds.x, 32), maxi(bounds.y, 32))
 	camera_yaw_deg = yaw_deg

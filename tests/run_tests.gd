@@ -595,7 +595,6 @@ func _test_session_refused_login_and_resume_drop() -> void:
 	# Background pause/resume drop triggers RECONNECT_REQUIRED
 	var mock2 := MockTransport.new()
 	var s2 := GameSession.new(prof, mock2)
-	s2.logout_on_app_exit = false
 	s2.state = GameSession.State.IN_GAME
 	var reconnects := []
 	s2.reconnect_prompted.connect(func(r): reconnects.append(r))
@@ -605,22 +604,8 @@ func _test_session_refused_login_and_resume_drop() -> void:
 	_assert_eq(s2.state, GameSession.State.RECONNECT_REQUIRED, "Resume with dropped socket transitions to RECONNECT_REQUIRED")
 	_assert_eq(reconnects.size(), 1, "Reconnect prompt emitted")
 
-	# Leaving or closing the app while logged in logs out (login screen next time)
-	var mock3 := MockTransport.new()
-	var s3 := GameSession.new(prof, mock3)
-	s3.state = GameSession.State.IN_GAME
-	s3.account_id = 2000001
-	var exits := []
-	s3.logged_out_by_app_exit.connect(func(r): exits.append(r))
-	s3.on_app_exit("left")
-	_assert_eq(s3.state, GameSession.State.DISCONNECTED, "Leaving the app disconnects the session")
-	_assert_eq(s3.account_id, 0, "Leaving the app forgets the account session")
-	_assert_eq(exits.size(), 1, "logged_out_by_app_exit emitted once")
-	s3.on_app_exit("again")
-	_assert_eq(exits.size(), 1, "No second logout when already on the login screen")
 	session.free()
 	s2.free()
-	s3.free()
 
 
 # --- Synthetic binary fixture builders ---
@@ -1404,6 +1389,9 @@ func _test_joystick_moves_player() -> void:
 		_assert_eq(pkt[0] | (pkt[1] << 8), 0x035F, "Joystick step is CZ_REQUEST_MOVE")
 		var target := GridCoords.decode_pos_dir(pkt, 2)
 		_assert(int(target["y"]) > 191, "Stick up walks north (away from the default camera)")
-		_assert(absi(int(target["x"]) - 156) <= 3 and absi(int(target["y"]) - 191) <= 3,
-			"Joystick target stays next to the player (not clamped to ZC_ACCEPT_ENTER's 5x5 size)")
+		_assert(absi(int(target["x"]) - 156) <= 1 and absi(int(target["y"]) - 191) == 1,
+			"Joystick walks one cell at a time")
+	# Held stick: no second step until the server confirms the first.
+	world.step_move_from_joystick(Vector2(0.0, -0.8))
+	_assert_eq(mock.sent_packets.size(), before + 1, "No new joystick step before the last one is confirmed")
 	world.queue_free()

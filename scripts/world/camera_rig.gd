@@ -1,11 +1,18 @@
 class_name CameraRig
 extends Node3D
-## Classic Ragnarok Online angled overhead perspective camera rig.
+## Ragnarok Online style 3D camera: by default it looks straight north (no sideways slant) from
+## above and behind, with the player in the middle of the screen. The rotate buttons orbit it in 3D
+## and Camera (reset_view) brings it back to straight north.
+
+const DEFAULT_YAW_DEG := 0.0
+const DEFAULT_DISTANCE := 17.5
+## Height above the player's feet the camera looks at, so the sprite (not its feet) is centred.
+const LOOK_HEIGHT := 1.0
 
 @export var follow_speed: float = 10.0
-@export var distance: float = 17.5
-@export var pitch_deg: float = 46.0
-@export var yaw_deg: float = 12.0
+@export var distance: float = DEFAULT_DISTANCE
+@export var pitch_deg: float = 50.0
+@export var yaw_deg: float = DEFAULT_YAW_DEG
 
 var target_node: Node3D = null
 
@@ -19,7 +26,7 @@ func _ready() -> void:
 func set_target(node: Node3D, snap: bool = false) -> void:
 	target_node = node
 	if snap and target_node != null:
-		global_position = target_node.global_position
+		global_position = target_node.global_position + Vector3(0.0, LOOK_HEIGHT, 0.0)
 		_apply_camera_offset()
 
 
@@ -34,8 +41,8 @@ func orbit_by(delta_yaw_deg: float) -> void:
 
 
 func reset_view() -> void:
-	yaw_deg = 12.0
-	distance = 17.5
+	yaw_deg = DEFAULT_YAW_DEG
+	distance = DEFAULT_DISTANCE
 	_apply_camera_offset()
 
 
@@ -60,7 +67,8 @@ func joystick_to_grid_step(stick: Vector2, step_cells: int = 3) -> Vector2i:
 func _process(delta: float) -> void:
 	if target_node == null:
 		return
-	global_position = global_position.lerp(target_node.global_position, clampf(follow_speed * delta, 0.0, 1.0))
+	var goal := target_node.global_position + Vector3(0.0, LOOK_HEIGHT, 0.0)
+	global_position = global_position.lerp(goal, clampf(follow_speed * delta, 0.0, 1.0))
 
 
 func _apply_camera_offset() -> void:

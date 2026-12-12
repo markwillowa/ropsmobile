@@ -1,7 +1,7 @@
 class_name LoginScreen
 extends Control
 ## Scenic fantasy login screen with compact settings drawer and server select modal.
-## Remember ID persists only non-secret host/port/username preferences, never passwords.
+## Remember username persists only non-secret host/port/username preferences, never passwords.
 
 signal login_requested(host: String, port: int, username: String, password: String)
 signal server_selected(server_index: int)

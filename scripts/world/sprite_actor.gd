@@ -295,6 +295,18 @@ func _set_heading_to(world_target: Vector3) -> void:
 			_facing_left = step.x < 0.0
 
 
+## Seconds until the current walk reaches its last cell (0 when standing).
+func walk_time_left() -> float:
+	if not _path_points.is_empty():
+		var left := -_path_t
+		for i in range(_path_seg, _path_times.size()):
+			left += _path_times[i]
+		return maxf(left, 0.0)
+	if _move_progress < 1.0:
+		return (1.0 - _move_progress) * _move_duration
+	return 0.0
+
+
 func _follow_path(delta: float) -> void:
 	_path_t += delta
 	while _path_seg < _path_times.size() and _path_t >= _path_times[_path_seg]:

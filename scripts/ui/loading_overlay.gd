@@ -1,10 +1,8 @@
 class_name LoadingOverlay
 extends Control
-## Full-screen loading screen: the backdrop with the title, progress bar, percentage, a detail line
-## and Retry / Continue buttons drawn straight on it (no card). Main uses it for map loading and
+## Full-screen loading screen: the backdrop with the title, progress bar, percentage and a detail line
+## drawn straight on it (no card). Main uses it for map loading and
 ## for the sheets each screen needs (load_stems).
-
-signal choice_made(retry: bool)
 
 const BACKDROP := "res://assets/ui/login_backdrop.jpg"
 const STEM_TIMEOUT_SEC := 30.0
@@ -13,9 +11,6 @@ var _title: Label
 var _bar: ProgressBar
 var _percent: Label
 var _detail: Label
-var _buttons: HBoxContainer
-var _retry_btn: Button
-var _continue_btn: Button
 
 
 func _ready() -> void:
@@ -90,29 +85,11 @@ func _ready() -> void:
 	RopsTheme.outline_label(_detail, RopsTheme.COL_TEXT_LIGHT, 4)
 	box.add_child(_detail)
 
-	_buttons = HBoxContainer.new()
-	_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	_buttons.add_theme_constant_override("separation", 12)
-	box.add_child(_buttons)
-	_retry_btn = Button.new()
-	_retry_btn.text = "Retry"
-	_retry_btn.custom_minimum_size = Vector2(160, 46)
-	RopsTheme.style_primary_button(_retry_btn, 6)
-	_retry_btn.pressed.connect(func(): choice_made.emit(true))
-	_buttons.add_child(_retry_btn)
-	_continue_btn = Button.new()
-	_continue_btn.text = "Continue"
-	_continue_btn.custom_minimum_size = Vector2(160, 46)
-	RopsTheme.style_secondary_button(_continue_btn, 6)
-	_continue_btn.pressed.connect(func(): choice_made.emit(false))
-	_buttons.add_child(_continue_btn)
-	_buttons.visible = false
 
 
 ## Shows the panel with a progress value from 0 to 1 (negative = still working, no number yet).
 func show_progress(title: String, fraction: float, detail: String) -> void:
 	visible = true
-	_buttons.visible = false
 	_title.text = title
 	if fraction < 0.0:
 		_bar.value = 0.0
@@ -123,24 +100,8 @@ func show_progress(title: String, fraction: float, detail: String) -> void:
 	_detail.text = detail
 
 
-## Shows a problem with Retry and Continue; returns true when the player chose Retry.
-func ask_retry(title: String, detail: String) -> bool:
-	visible = true
-	_title.text = title
-	_percent.text = ""
-	_detail.text = detail
-	_buttons.visible = true
-	var retry: bool = await choice_made
-	_buttons.visible = false
-	return retry
-
-
 func close() -> void:
 	visible = false
-	var asking := _buttons.visible
-	_buttons.visible = false
-	if asking:
-		choice_made.emit(false) # an ask_retry still waiting ends as Continue
 
 
 ## Makes sure these sheets are on the device before a screen opens. Returns at once when they all

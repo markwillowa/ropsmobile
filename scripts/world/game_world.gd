@@ -95,33 +95,70 @@ func zoom_camera(delta_dist: float) -> void:
 
 
 func get_camera_yaw_deg() -> float:
-	return camera_rig.get_yaw_deg() if camera_rig != null else 12.0
+	return camera_rig.get_yaw_deg() if camera_rig != null else CameraRig.DEFAULT_YAW_DEG
+
+
+## Joystick walking goes one cell at a time (a tap on the ground walks the whole way to that cell).
+## The HUD calls this every frame while the stick is held. The next cell is asked for shortly before
+## the current step ends (half the ping plus a margin), so a held stick walks without stopping, and
+## a change of direction takes effect on the very next cell.
+const JOY_LEAD_SEC := 0.08
+const JOY_CONFIRM_TIMEOUT_MS := 700
+## The eight neighbour steps, clockwise from east, for sliding along walls.
+const JOY_DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(-1, 1),
+	Vector2i(-1, 0), Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1)]
+
+var _joy_pending := Vector2i(-1, -1)
+var _joy_sent_msec := 0
 
 
 func step_move_from_joystick(stick: Vector2) -> void:
 	if session == null or session.state != GameSession.State.IN_GAME or camera_rig == null:
 		return
-	var delta_cell := camera_rig.joystick_to_grid_step(stick, 3)
-	if delta_cell == Vector2i.ZERO:
+	var v := camera_rig.joystick_to_grid_step(stick, 1000)
+	if v == Vector2i.ZERO:
 		return
-	var md := MapData.current
-	var target: Vector2i
-	if md != null:
-		# Step back along the stick direction until the target is walkable (a wall or edge ahead).
-		target = Vector2i(-1, -1)
-		for k in [1.0, 0.67, 0.34]:
-			var step := Vector2i(roundi(delta_cell.x * k), roundi(delta_cell.y * k))
-			var c := GridCoords.clamp_grid(session.confirmed_pos + step, md.width, md.height)
-			if c != session.confirmed_pos and md.walkable(c):
-				target = c
-				break
-		if target.x < 0:
+	# Snap to the nearest of the 8 directions (45° sectors), so a stick slightly off a diagonal
+	# still walks straight.
+	var dir: Vector2i = JOY_DIRS[posmod(roundi(atan2(float(v.y), float(v.x)) / (PI / 4.0)), 8)]
+	var now := Time.get_ticks_msec()
+	if _joy_pending.x >= 0:
+		# Wait for the server to confirm the last step (or give up on it after a while).
+		if session.confirmed_pos != _joy_pending and now - _joy_sent_msec < JOY_CONFIRM_TIMEOUT_MS:
 			return
-	else:
-		# No map files: 1024 is the protocol's limit.
-		target = GridCoords.clamp_grid(session.confirmed_pos + delta_cell, 1024, 1024)
-	_show_target_marker(target)
+		_joy_pending = Vector2i(-1, -1)
+	var lead := JOY_LEAD_SEC + float(session.ping_ms) / 2000.0
+	if player_actor != null and player_actor.walk_time_left() > lead:
+		return
+	var target := _joystick_cell(session.confirmed_pos, dir)
+	if target.x < 0:
+		return
+	_joy_pending = target
+	_joy_sent_msec = now
 	session.request_move(target)
+
+
+## The neighbour cell in direction dir, or the nearest of the two next to it (sliding along a
+## wall), or (-1, -1) when all three are blocked.
+func _joystick_cell(from: Vector2i, dir: Vector2i) -> Vector2i:
+	var md := MapData.current
+	if md == null:
+		return GridCoords.clamp_grid(from + dir, 1024, 1024)
+	var i := JOY_DIRS.find(dir)
+	for d in [dir, JOY_DIRS[(i + 1) % 8], JOY_DIRS[(i + 7) % 8]]:
+		if _can_step(md, from, d):
+			return from + d
+	return Vector2i(-1, -1)
+
+
+## One cell step as rAthena allows it: the cell is walkable and, for a diagonal, both cells beside it.
+static func _can_step(md: MapData, from: Vector2i, d: Vector2i) -> bool:
+	var to := from + d
+	if not md.in_bounds(to) or not md.walkable(to):
+		return false
+	if d.x != 0 and d.y != 0:
+		return md.walkable(Vector2i(from.x + d.x, from.y)) and md.walkable(Vector2i(from.x, from.y + d.y))
+	return true
 
 
 ## Called by the HUD for a tap on open ground (screen_pos in viewport coordinates).

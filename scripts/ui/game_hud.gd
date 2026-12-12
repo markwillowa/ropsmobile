@@ -16,15 +16,13 @@ signal camera_reset_requested()
 ## Emitted for a tap on open ground, i.e. one no HUD control took (viewport coordinates).
 signal world_tapped(screen_pos: Vector2)
 
-const JOYSTICK_STEP_INTERVAL := 0.18
 
 var _session: GameSession = null
 var _hotbar_buttons: Array[Button] = []
 var _toast_timer: float = 0.0
 var _stick_dir := Vector2.ZERO
-var _stick_step_timer: float = 0.0
 var _ping_ms: int = 0
-var _camera_yaw_deg: float = 12.0
+var _camera_yaw_deg: float = 0.0
 var _last_cell := Vector2i(156, 191)
 
 @onready var status_card: PanelContainer = $TopLeftCluster/StatusCard
@@ -162,11 +160,9 @@ func _process(delta: float) -> void:
 		var ping_str := ("%d ms" % _ping_ms) if _ping_ms > 0 else "-- ms"
 		telemetry_label.text = "%d FPS  %s" % [Engine.get_frames_per_second(), ping_str]
 
-	if _stick_dir.length() >= 0.16:
-		_stick_step_timer -= delta
-		if _stick_step_timer <= 0.0:
-			_stick_step_timer = JOYSTICK_STEP_INTERVAL
-			joystick_move_step.emit(_stick_dir)
+	# GameWorld decides when the next cell is due (one cell at a time), so ask every frame.
+	if _stick_dir != Vector2.ZERO:
+		joystick_move_step.emit(_stick_dir)
 
 
 func set_camera_yaw(yaw_deg: float) -> void:
@@ -289,16 +285,13 @@ func _on_world_tap_input(event: InputEvent) -> void:
 
 
 func _on_joystick_dir(dir: Vector2) -> void:
-	var was_zero := _stick_dir.length() < 0.16
 	_stick_dir = dir
-	if was_zero and dir.length() >= 0.16:
-		_stick_step_timer = JOYSTICK_STEP_INTERVAL
+	if dir != Vector2.ZERO:
 		joystick_move_step.emit(_stick_dir)
 
 
 func _on_joystick_released() -> void:
 	_stick_dir = Vector2.ZERO
-	_stick_step_timer = 0.0
 
 
 func show_ground_target_prompt(skill_name: String) -> void:

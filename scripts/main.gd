@@ -3,8 +3,10 @@ extends Node
 ## Root scene coordinator connecting GameSession, 3D GameWorld, and touch UI screens.
 
 const LOCAL_CONFIG_PATH := "res://config/local_server.cfg"
-## Seconds without any news from MapCache before the map wait gives up (Retry / Continue).
+## Seconds without any news from MapCache before the map wait counts as failed (and retries).
 const MAP_STALL_SEC := 120
+## A failed map download or build is tried again after this many seconds, until it works.
+const MAP_RETRY_SEC := 5
 
 var session: GameSession
 var resource_client: ResourceClient
@@ -184,7 +186,6 @@ func _connect_signals() -> void:
 	session.skills_updated.connect(_on_skills_updated)
 	session.skill_cast_result.connect(_on_skill_cast_result)
 	session.reconnect_prompted.connect(_on_reconnect_prompted)
-	session.logged_out_by_app_exit.connect(_on_logged_out_by_app_exit)
 
 
 func _on_login_requested(host: String, port: int, username: String, password: String) -> void:
@@ -212,17 +213,6 @@ func _on_back_to_login() -> void:
 	login_screen.set_busy(false)
 	login_screen.set_status("Ready to connect.", false)
 	_show_only_screen("login")
-
-
-## The app went to the background or was closed: back to the login screen, with the reason shown.
-func _on_logged_out_by_app_exit(reason: String) -> void:
-	_map_generation += 1 # stops a map load that was running
-	if map_cache != null:
-		map_cache.cancel()
-	loading_overlay.close()
-	game_hud.reconnect_overlay.visible = false
-	_on_back_to_login()
-	login_screen.set_status(reason, false)
 
 
 func _on_open_skills() -> void:
@@ -313,12 +303,13 @@ func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
 		sex if sex >= 0 else session.sex, int(ch.get("head", 1)), maxi(int(ch.get("headpalette", 0)), 0)), title)
 	if gen != _map_generation or session.state != GameSession.State.IN_GAME:
 		return
-	var map_note := ""
 	if map_cache != null and map_cache.client != null and resource_client.is_enabled():
-		var got := await _download_map(map_name.get_basename().to_lower(), gen)
-		if gen != _map_generation or session.state != GameSession.State.IN_GAME:
-			return
-		if got.is_empty():
+		var map_id := map_name.get_basename().to_lower()
+		while true:
+			if not await _download_map(map_id, gen):
+				if gen == _map_generation:
+					loading_overlay.close() # disconnected (a newer map change keeps the screen)
+				return
 			loading_overlay.show_progress(title, 0.0, "Building world...")
 			await get_tree().process_frame # show the new stage before the terrain loads
 			if gen != _map_generation:
@@ -331,22 +322,26 @@ func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
 				game_world.map_loader.build_progress.disconnect(on_build)
 			if gen != _map_generation:
 				return
-			if not shown:
-				map_note = " (map files could not be read; plain ground)"
-		else:
-			map_note = " (%s; plain ground)" % got
+			if shown:
+				break
+			# The files on the phone could not be read: download them again.
+			map_cache.forget(map_id)
+			if not await _wait_before_retry(title, "The map files could not be read.", gen):
+				if gen == _map_generation:
+					loading_overlay.close()
+				return
 	loading_overlay.close()
 	if session.state != GameSession.State.IN_GAME:
 		return
 	_show_only_screen("in_game")
 	game_hud.update_map_coords(map_name, grid_pos)
-	game_hud.show_toast("Entered %s (%d, %d)%s" % [map_name, grid_pos.x, grid_pos.y, map_note], not map_note.is_empty())
+	game_hud.show_toast("Entered %s (%d, %d)" % [map_name, grid_pos.x, grid_pos.y])
 
 
-## Downloads a map with a byte progress bar. Returns "" when it is on the device, else the reason
-## (after the player chose Continue). Retry starts the download again. If MapCache reports nothing
-## for MAP_STALL_SEC the wait ends with an error, so the screen can never wait for ever.
-func _download_map(map_id: String, gen: int) -> String:
+## Downloads a map with a byte progress bar. Returns true once it is on the device, false when a
+## newer map change or a disconnect made it stop. A failure (or MAP_STALL_SEC without news) shows
+## the reason with a countdown and tries again after MAP_RETRY_SEC, until it works.
+func _download_map(map_id: String, gen: int) -> bool:
 	var title := "Preparing %s" % map_id
 	while true:
 		var result := [null]
@@ -383,14 +378,24 @@ func _download_map(map_id: String, gen: int) -> String:
 		map_cache.map_failed.disconnect(on_failed)
 		if gen != _map_generation:
 			map_cache.cancel()
-			return "cancelled"
+			return false
 		if str(result[0]).is_empty():
-			return ""
+			return true
 		print("[MapCache] %s: %s" % [map_id, result[0]])
-		if not await loading_overlay.ask_retry("Could not load %s" % map_id,
-				"%s\nRetry, or continue on plain ground." % str(result[0])):
-			return str(result[0])
-	return ""
+		if not await _wait_before_retry(title, "Could not load %s: %s" % [map_id, str(result[0])], gen):
+			return false
+	return false
+
+
+## Shows why loading failed with a countdown of MAP_RETRY_SEC seconds. Returns false if a newer map
+## change or a disconnect happened meanwhile (stop), true to try again.
+func _wait_before_retry(title: String, reason: String, gen: int) -> bool:
+	for left in range(MAP_RETRY_SEC, 0, -1):
+		loading_overlay.show_progress(title, -1.0, "%s\nRetrying in %d s..." % [reason, left])
+		await get_tree().create_timer(1.0).timeout
+		if gen != _map_generation or session.state != GameSession.State.IN_GAME:
+			return false
+	return true
 
 
 func _on_skills_updated(skills: Array, skill_points: int) -> void:
