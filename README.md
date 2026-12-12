@@ -923,8 +923,21 @@ the app connects to. Certificates for a bare IP address are not widely available
    server afterwards so it loads the new files.
 3. In the app's `config/local_server.cfg`, set `[resources] host = "assets.example.com"` (12.6).
 
-For a short test without a certificate, run the server with `--allow-http`, restrict the security group to
-your own IP (12.5) and set `scheme = "http"` in the app. Never ship an APK that uses HTTP. Android 9 and
+For a short test without a certificate, restrict the security group to your own IP (12.5) and run the
+server on all addresses with `--allow-http`:
+
+```powershell
+python tools/resource_server/server.py --root build --host 0.0.0.0 --port 7338 --allow-http
+```
+
+Then, in the app's `config/local_server.cfg`, re-export the APK with:
+
+```ini
+[resources]
+scheme = "http"
+```
+
+Never ship an APK that uses HTTP. Android 9 and
 newer may block plain HTTP from apps; whether Godot's export allows it has **not been verified**.
 
 ### 12.5 Windows Firewall and the AWS security group
