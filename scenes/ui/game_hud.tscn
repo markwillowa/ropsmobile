@@ -99,43 +99,46 @@ vertical_alignment = 1
 
 [node name="MapCoordLabel" type="Label" parent="TopLeftCluster/StatusCard/Margin/HBox/BarsCol"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.84, 0.87, 0.86, 1)
+theme_override_colors/font_color = Color(0.61, 0.69, 0.79, 1)
 theme_override_font_sizes/font_size = 11
 text = "prontera (0, 0)"
 
 [node name="MenuBar" type="VBoxContainer" parent="."]
-layout_mode = 1
-anchors_preset = 1
-anchor_left = 1.0
-anchor_right = 1.0
-offset_left = -288.0
-offset_top = 12.0
-offset_right = -176.0
-offset_bottom = 204.0
-grow_horizontal = 0
+layout_mode = 0
+offset_left = 14.0
+offset_top = 130.0
+offset_right = 70.0
+offset_bottom = 386.0
 mouse_filter = 2
-theme_override_constants/separation = 8
-alignment = 0
+theme_override_constants/separation = 10
 
 [node name="MenuButton" type="Button" parent="MenuBar"]
-custom_minimum_size = Vector2(112, 42)
+custom_minimum_size = Vector2(54, 54)
 layout_mode = 2
+size_flags_horizontal = 0
+theme_override_font_sizes/font_size = 11
 text = "Menu"
 
 [node name="SkillsButton" type="Button" parent="MenuBar"]
-custom_minimum_size = Vector2(112, 42)
+custom_minimum_size = Vector2(54, 54)
 layout_mode = 2
+size_flags_horizontal = 0
+theme_override_font_sizes/font_size = 11
 text = "Skills"
 
 [node name="CamResetButton" type="Button" parent="MenuBar"]
-custom_minimum_size = Vector2(112, 42)
+custom_minimum_size = Vector2(54, 54)
 layout_mode = 2
-text = "Camera"
+size_flags_horizontal = 0
+theme_override_font_sizes/font_size = 11
+text = "Cam"
 
 [node name="DisconnectButton" type="Button" parent="MenuBar"]
-custom_minimum_size = Vector2(112, 42)
+custom_minimum_size = Vector2(54, 54)
 layout_mode = 2
-text = "Log Out"
+size_flags_horizontal = 0
+theme_override_font_sizes/font_size = 11
+text = "Exit"
 
 [node name="TopRightCluster" type="VBoxContainer" parent="."]
 layout_mode = 1
@@ -251,101 +254,25 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -320.0
-offset_top = -320.0
-offset_right = -20.0
-offset_bottom = -20.0
+offset_left = -496.0
+offset_top = -496.0
+offset_right = -16.0
+offset_bottom = -16.0
 grow_horizontal = 0
 grow_vertical = 0
 mouse_filter = 2
 
-[node name="OrbitLeftBtn" type="Button" parent="RightControlsAnchor"]
-custom_minimum_size = Vector2(48, 48)
-layout_mode = 0
-offset_left = 196.0
-offset_top = -58.0
-offset_right = 244.0
-offset_bottom = -10.0
-text = "↶"
-
-[node name="OrbitRightBtn" type="Button" parent="RightControlsAnchor"]
-custom_minimum_size = Vector2(48, 48)
-layout_mode = 0
-offset_left = 252.0
-offset_top = -58.0
-offset_right = 300.0
-offset_bottom = -10.0
-text = "↷"
-
-[node name="PrimaryActionBtn" type="Button" parent="RightControlsAnchor"]
-custom_minimum_size = Vector2(112, 112)
-layout_mode = 0
-offset_left = 184.0
-offset_top = 184.0
-offset_right = 296.0
-offset_bottom = 296.0
-theme_override_font_sizes/font_size = 16
-text = "SKILLS"
-
-[node name="SkillPad0" type="Button" parent="RightControlsAnchor"]
-custom_minimum_size = Vector2(64, 64)
-layout_mode = 0
-offset_left = 83.0
-offset_top = 208.0
-offset_right = 147.0
-offset_bottom = 272.0
-theme_override_font_sizes/font_size = 11
-text = "+"
-
-[node name="SkillPad1" type="Button" parent="RightControlsAnchor"]
-custom_minimum_size = Vector2(64, 64)
-layout_mode = 0
-offset_left = 119.6
-offset_top = 119.6
-offset_right = 183.6
-offset_bottom = 183.6
-theme_override_font_sizes/font_size = 11
-text = "+"
-
-[node name="SkillPad2" type="Button" parent="RightControlsAnchor"]
-custom_minimum_size = Vector2(64, 64)
-layout_mode = 0
-offset_left = 208.0
-offset_top = 83.0
-offset_right = 272.0
-offset_bottom = 147.0
-theme_override_font_sizes/font_size = 11
-text = "+"
-
-[node name="SkillPad3" type="Button" parent="RightControlsAnchor"]
-custom_minimum_size = Vector2(64, 64)
-layout_mode = 0
-offset_left = 10.0
-offset_top = 154.9
-offset_right = 74.0
-offset_bottom = 218.9
-theme_override_font_sizes/font_size = 11
-text = "+"
-
-[node name="SkillPad4" type="Button" parent="RightControlsAnchor"]
-custom_minimum_size = Vector2(64, 64)
-layout_mode = 0
-offset_left = 63.0
-offset_top = 63.0
-offset_right = 127.0
-offset_bottom = 127.0
-theme_override_font_sizes/font_size = 11
-text = "+"
-
-[node name="SkillPad5" type="Button" parent="RightControlsAnchor"]
-custom_minimum_size = Vector2(64, 64)
-layout_mode = 0
-offset_left = 154.9
-offset_top = 10.0
-offset_right = 218.9
-offset_bottom = 74.0
-theme_override_font_sizes/font_size = 11
-text = "+"
+[node name="ChatAnchor" type="Control" parent="."]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 276.0
+offset_top = -200.0
+offset_right = 700.0
+offset_bottom = -16.0
+grow_vertical = 0
+mouse_filter = 2
 
 [node name="GroundTargetBanner" type="PanelContainer" parent="."]
 visible = false
@@ -384,17 +311,14 @@ text = "Cancel"
 [node name="ToastPanel" type="PanelContainer" parent="."]
 visible = false
 layout_mode = 1
-anchors_preset = 7
+anchors_preset = 5
 anchor_left = 0.5
-anchor_top = 1.0
 anchor_right = 0.5
-anchor_bottom = 1.0
 offset_left = -220.0
-offset_top = -62.0
+offset_top = 76.0
 offset_right = 220.0
-offset_bottom = -20.0
+offset_bottom = 118.0
 grow_horizontal = 2
-grow_vertical = 0
 mouse_filter = 2
 
 [node name="Margin" type="MarginContainer" parent="ToastPanel"]
@@ -426,7 +350,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.04, 0.06, 0.09, 0.72)
+color = Color(0.01, 0.02, 0.05, 0.72)
 
 [node name="CenterContainer" type="CenterContainer" parent="ReconnectOverlay"]
 layout_mode = 1
@@ -453,14 +377,14 @@ theme_override_constants/separation = 12
 
 [node name="Title" type="Label" parent="ReconnectOverlay/CenterContainer/Panel/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
+theme_override_colors/font_color = Color(0.92, 0.945, 0.985, 1)
 theme_override_font_sizes/font_size = 20
 text = "Connection Interrupted"
 horizontal_alignment = 1
 
 [node name="ReasonLabel" type="Label" parent="ReconnectOverlay/CenterContainer/Panel/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
+theme_override_colors/font_color = Color(0.61, 0.69, 0.79, 1)
 text = "Session dropped while backgrounded."
 horizontal_alignment = 1
 autowrap_mode = 3

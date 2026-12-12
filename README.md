@@ -35,6 +35,10 @@ Built from scratch without forking `roBrowserLegacy`, embedding a WebView, or wr
 > `config/local_server.cfg` to match. If they differ from the table, the packet tables in
 > `scripts/protocol/protocol_profile.gd` must be checked again for that version.
 
+**HUD and theme rework (2026-12-12):** 6 skill buttons with a 1-6 / 7-12 switch (12 slots), 2 potion slots, attack button, chat box and the dark
+glass theme are written but **not run yet**: Godot was not installed on the Mac they were written on, so
+neither the test suite nor the app has been run with them. Run section 5 and checklist steps 4 and 11-13.
+
 **What has been verified so far:** the headless test suite passes (347 tests, Godot 4.3 on macOS,
 2026-12-12), as do the asset pipeline's Python tests. APK export from this revision, a live server connection
 and the physical-device checklist (section 9) have **not** been confirmed yet. Update this line as each one
@@ -414,8 +418,8 @@ On a physical Android phone, with the test server running:
 1. Install → log in with the test account → the real character list appears.
 2. Select the existing character → map name and spawn coordinates appear.
 3. Tap the ground → the character walks only after the server confirms; tapping HUD buttons does not move it.
-4. Open **Skills** → tap a skill → **Assign to Hotbar** → cast it → the server's result (or its rejection,
-   e.g. not enough SP) is shown.
+4. Open **Skills** → tap a skill → **Assign to Hotbar** → pick slot 1-12 → tap that slot in the fan around
+   the attack button (slots 7-12: tap the **1-6** switch first so it reads **7-12**) → the server's result (or its rejection, e.g. not enough SP) is shown.
 5. Switch away from the app and back → the session resumes (or reconnects by itself). Force stop
    the app and open it again → the login screen.
 6. With player sheets on the resource server (sections 10.4 and 12): your character is the real Novice sprite
@@ -432,6 +436,12 @@ On a physical Android phone, with the test server running:
 10. Walk to a field with monsters (for example `prt_fild08`), with monster sheets installed (section 10.5):
    monsters appear with their names, walk around, play attack/hurt when you fight, and play their death
    animation before disappearing. Without sheets they are red stand-in figures.
+11. Near a monster, tap the attack button (crossed swords): the character walks to the nearest one (within 14 cells) and keeps
+   hitting it. With none near, "No monster nearby." appears.
+12. Menu → Inventory → a potion → **Quick slot 1** → the left potion button shows its name and count; tapping
+   it drinks one and the count drops. An empty potion button opens the Inventory.
+13. Tap **Chat**, type a line, **Send**: it appears in the chat box (as the server echoes it), and other
+   players' lines and server announcements appear there too.
 
 Record which steps ran on a real phone, which only in an emulator, and which are unverified.
 
@@ -785,7 +795,7 @@ All units are cleared when you change maps.
 **Not done yet:**
 - **Skills:** monster skills, cast bars and spell effects.
 - **HP:** HP bars and damage numbers.
-- **Clicking monsters:** you can't tap a monster to attack it yet.
+- **Clicking monsters:** you can't tap a monster to attack it yet; the attack button attacks the nearest one.
 - **Player gear:** hats, weapons and hair colour on players.
 - **NPCs:** their own sprites.
 - **Walls:** with a map downloaded (section 13), units walk round walls along the server's path; without one
@@ -846,7 +856,7 @@ file contents.
   and emits `unit_appeared` / `unit_moved` / `unit_stopped` / `unit_vanished` / `unit_acted`. `GameWorld` then
   creates one `SpriteActor` per unit under its `Units` node. `SpriteActor` loads `job…`/`mob…` sheets
   (section 10.7) and picks the direction from the camera.
-- **`scripts/ui/`, `scenes/ui/`**: `LoginScreen`, `CharSelectScreen`, `GameHUD` (stats, hotbar, reconnect prompt), `SkillsPanel`, `GameMenu`.
+- **`scripts/ui/`, `scenes/ui/`**: `LoginScreen`, `CharSelectScreen`, `GameHUD` (stats, skill fan, attack, potions, chat, reconnect prompt), `SkillsPanel`, `GameMenu`.
 - **`scripts/ui/game_menu.gd`**: the HUD's **Menu** window, with tabs for Status, Equipment, Inventory, Skills (opens
   `SkillsPanel`), Map, World, Party, Guild and Friends. What is live today:
 
@@ -856,6 +866,7 @@ file contents.
   | Skills | `ZC_SKILLINFO_*` | Level up, cast, assign to hotbar |
   | Map | map size and position from map enter / move | none |
   | World | current map name, drawn on a schematic town layout (not to scale) | none |
+  | Inventory (usable items) | as below | **Quick slot 1 / 2** puts the item (by item id) on a HUD potion button |
   | Inventory, Equipment | `0x0B08`/`0x0B09`/`0x0B39`/`0x0B0B` item lists, pickup `0x0B41`, delete `0x07FA`, use/equip/unequip acks `0x01C8`/`0x0999`/`0x099A` (20211103 layouts only; the 20180620 reference profile skips them) | Use (`0x0439`), Equip (`0x0998`), Unequip (`0x00AB`); server errors show as a toast |
   | Party, Guild, Friends | **not decoded yet** | none |
 
@@ -1369,10 +1380,38 @@ north up) centred on the character and zoomed in, with an arrow for the camera d
 minimap change how much of the map it shows (16 to 120 cells from the centre; 36 by default). A map that isn't
 downloaded shows the plain radar.
 
-**HUD layout** (1280×720 design size, wider screens stretch): status card top left; minimap with FPS/ping
-and map name top right, with Menu / Skills / Camera / Log Out in a column beside it; a larger joystick
-(240 px) bottom left; bottom right the SKILLS button in the corner with the 6 hotbar slots on two arcs
-around it and the camera-rotate buttons above.
+**HUD layout** (1280×720 design size, wider screens stretch), modelled on modern mobile RO clients:
+
+- **Top left:** status card (level badge, name and job, HP/SP bars, map and cell), and under it a column of
+  round buttons: Menu, Skills, Cam (reset camera), Exit (log out).
+- **Top right:** FPS/ping, minimap with + / −, map name.
+- **Bottom left:** joystick (240 px) and, beside it, the chat box: the last 6 lines on a see-through panel and a
+  round **Chat** button that opens a text field with **Send**.
+- **Bottom right:** a red attack button in the corner with a crossed-swords icon
+  (`assets/ui/icons/attack.svg`, rendered at run time, so no import step; the export preset includes it),
+  **6 skill buttons** on two rings of three around it (radius 120 / 192 px: left, diagonal, straight up;
+  inner ring first), a **switch** button (`1-6` / `7-12`) that flips the six buttons between skill slots 1-6
+  and 7-12, **2 potion quick slots** left of the switch, and the camera-rotate buttons above. The buttons are made in
+  code: `GameHUD._build_action_fan()` and `_build_chat_box()`.
+
+**Attack.** The attack button sends `0x0437` CZ_REQUEST_ACT with action 7 (keep attacking) at the nearest monster within
+14 cells (`GameSession.attack_nearest()`); the server walks the character into range.
+
+**Potions.** `GameSession.potion_slots` holds two item ids (set from Menu → Inventory → **Quick slot 1/2**);
+the button shows the item and how many are left, and a tap uses one stack of it (`0x0439` CZ_USE_ITEM). The
+slots, like the skill slots, are kept in memory only and are empty after an app restart.
+
+**Chat.** Sending is `0x00F3` CZ_REQUEST_CHAT with `"<name> : <text>"` (rAthena drops a line that doesn't start
+with the character's own name). The chat box shows `0x008D` (others), `0x008E` (your own, echoed),
+`0x009A` / `0x01C3` (announcements, gold) and `0x02C1` (NPC chat, green). Whispers, party and guild chat are
+not done yet.
+
+**Theme.** `scripts/ui/rops_theme.gd` draws every screen in a dark "glass" style: see-through navy panels
+with a thin silver-blue rim, round HUD buttons, blue action buttons (`#266BD1`), an ice-blue accent
+(`#61BDFF`) for hover, focus and selection, gold (`#FFD56B`) only for names and levels, a red attack
+button, green HP and blue SP bars, and a sans-serif font (Roboto / Noto Sans on Android). The constant names
+are kept from the earlier wood-and-parchment theme (`COL_PARCHMENT` is now the window glass, `COL_INK_*`
+the text on it), so screens did not need new code.
 
 `[resources] max_map_cache_mb` in `config/local_server.cfg` limits the space maps use on the phone (0 = no limit;
 the least recently used other maps are removed above it; shared models stay).

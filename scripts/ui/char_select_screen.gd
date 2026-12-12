@@ -217,7 +217,7 @@ func _refresh_page() -> void:
 		else:
 			pv.clear_look()
 			lbl.text = "Slot %d\n+\nCreate New" % (slot_idx + 1)
-			var empty_sb := RopsTheme.make_panel_style(Color(0.90, 0.87, 0.80, 0.90), Color(0.68, 0.63, 0.52), 8, 2 if is_selected else 1)
+			var empty_sb := RopsTheme.make_panel_style(Color(0.06, 0.09, 0.15, 0.80), Color(0.38, 0.74, 1.0) if is_selected else Color(0.30, 0.38, 0.50), 8, 2 if is_selected else 1)
 			empty_sb.shadow_size = 0
 			btn.add_theme_stylebox_override("normal", empty_sb)
 			lbl.add_theme_color_override("font_color", RopsTheme.COL_INK_MUTED)
@@ -463,7 +463,7 @@ func _build_create_dialog() -> void:
 	_create_status = Label.new()
 	_create_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_create_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_create_status.add_theme_color_override("font_color", RopsTheme.COL_PRIMARY_BTN)
+	_create_status.add_theme_color_override("font_color", RopsTheme.COL_ACCENT)
 	main.add_child(_create_status)
 
 	var btn_row := HBoxContainer.new()

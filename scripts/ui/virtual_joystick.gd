@@ -82,12 +82,12 @@ func _draw() -> void:
 	var knob_r := base_r * knob_radius_ratio * 1.45
 
 	# Outer translucent disc & brass border
-	draw_circle(center, base_r, Color(0.09, 0.06, 0.04, 0.58))
-	draw_arc(center, base_r, 0.0, TAU, 48, Color(0.76, 0.62, 0.31, 0.85), 2.5, true)
-	draw_arc(center, base_r * 0.62, 0.0, TAU, 36, Color(0.85, 0.82, 0.72, 0.20), 1.0, true)
+	draw_circle(center, base_r, Color(0.03, 0.05, 0.09, 0.45))
+	draw_arc(center, base_r, 0.0, TAU, 48, Color(0.75, 0.84, 0.95, 0.55), 2.5, true)
+	draw_arc(center, base_r * 0.62, 0.0, TAU, 36, Color(0.80, 0.88, 1.0, 0.18), 1.0, true)
 
 	# Cardinal chevron ticks
-	var tick_col := Color(0.88, 0.82, 0.65, 0.55)
+	var tick_col := Color(0.80, 0.88, 1.0, 0.45)
 	for angle in [0.0, PI * 0.5, PI, PI * 1.5]:
 		var dir := Vector2(cos(angle), sin(angle))
 		var p1 := center + dir * (base_r * 0.78)
@@ -97,7 +97,7 @@ func _draw() -> void:
 	# Thumb knob
 	var knob_pos := center + _knob_offset
 	var active := _active_touch_idx != -1 or _mouse_dragging
-	var knob_fill := Color(0.64, 0.17, 0.13, 0.94) if active else Color(0.45, 0.11, 0.09, 0.90)
+	var knob_fill := Color(0.92, 0.95, 1.0, 0.95) if active else Color(0.80, 0.86, 0.94, 0.85)
 	draw_circle(knob_pos, knob_r, knob_fill)
-	draw_arc(knob_pos, knob_r, 0.0, TAU, 32, Color(0.94, 0.82, 0.49, 0.95), 2.5, true)
-	draw_circle(knob_pos, knob_r * 0.35, Color(0.95, 0.92, 0.82, 0.32))
+	draw_arc(knob_pos, knob_r, 0.0, TAU, 32, Color(0.38, 0.74, 1.0, 0.95), 2.5, true)
+	draw_circle(knob_pos, knob_r * 0.35, Color(1.0, 1.0, 1.0, 0.55))

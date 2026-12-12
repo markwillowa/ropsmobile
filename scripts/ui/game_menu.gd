@@ -11,6 +11,8 @@ signal closed()
 signal skills_requested()
 signal raise_stat_requested(sp_id: int)
 signal use_item_requested(inventory_index: int)
+## Put a usable item (by item id) in one of the HUD's potion quick slots.
+signal potion_slot_requested(slot_index: int, item_id: int)
 signal equip_item_requested(inventory_index: int)
 signal unequip_item_requested(inventory_index: int)
 
@@ -258,7 +260,7 @@ func _add_note(text: String) -> void:
 
 
 func _add_heading(text: String) -> void:
-	_add_label(text, 19, RopsTheme.COL_PRIMARY_BTN)
+	_add_label(text, 19, RopsTheme.COL_ACCENT)
 
 
 func _row_label(row: HBoxContainer, text: String, min_w: float, color: Color = RopsTheme.COL_INK_DARK) -> Label:
@@ -298,7 +300,7 @@ func _build_status() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
 		_content.add_child(row)
-		_row_label(row, str(row_def[0]), 60, RopsTheme.COL_PRIMARY_BTN)
+		_row_label(row, str(row_def[0]), 60, RopsTheme.COL_ACCENT)
 		var plus := _stat(key + "_plus")
 		var value_text := "%d" % _stat(key + "_base")
 		if plus != 0:
@@ -329,7 +331,7 @@ func _build_equipment() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
 		_content.add_child(row)
-		_row_label(row, str(slot_def[0]), 150, RopsTheme.COL_PRIMARY_BTN)
+		_row_label(row, str(slot_def[0]), 150, RopsTheme.COL_ACCENT)
 		var item := _find_equipped(equipped, bit)
 		if item.is_empty():
 			_row_label(row, "(empty)", 260, RopsTheme.COL_INK_MUTED)
@@ -436,6 +438,15 @@ func _build_inventory() -> void:
 		)
 		RopsTheme.style_primary_button(eq, 6)
 		actions.add_child(eq)
+	if itype in USABLE_TYPES:
+		for slot in range(GameSession.POTION_SLOTS):
+			var qs := Button.new()
+			qs.text = "Quick slot %d" % (slot + 1)
+			qs.custom_minimum_size = Vector2(120, 42)
+			var item_id := int(sel.get("item_id", 0))
+			qs.pressed.connect(func(): potion_slot_requested.emit(slot, item_id))
+			RopsTheme.style_secondary_button(qs, 6)
+			actions.add_child(qs)
 
 
 func _passes_filter(it: Dictionary) -> bool:
@@ -525,7 +536,7 @@ func _member_row(name_text: String, detail: String, online: bool) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_content.add_child(row)
-	_row_label(row, "Online" if online else "Offline", 80, Color(0.16, 0.50, 0.20) if online else RopsTheme.COL_INK_MUTED)
+	_row_label(row, "Online" if online else "Offline", 80, Color(0.35, 0.85, 0.45) if online else RopsTheme.COL_INK_MUTED)
 	_row_label(row, name_text, 260)
 	_row_label(row, detail, 200, RopsTheme.COL_INK_MUTED)
 

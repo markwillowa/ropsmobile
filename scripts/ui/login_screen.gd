@@ -212,7 +212,7 @@ func _load_prefs() -> void:
 
 
 func _apply_theme() -> void:
-	RopsTheme.style_title_label(super_title, 26, Color(0.86, 0.30, 0.20))
+	RopsTheme.style_title_label(super_title, 26, Color(0.38, 0.74, 1.0))
 	RopsTheme.style_title_label(main_title, 64)
 	RopsTheme.style_title_label(tagline, 20, RopsTheme.COL_TEXT_LIGHT)
 	RopsTheme.style_title_label(card_header, 24, RopsTheme.COL_INK_DARK)

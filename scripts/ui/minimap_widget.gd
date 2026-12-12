@@ -55,20 +55,20 @@ func _draw() -> void:
 	var center := size * 0.5
 	var r := minf(size.x, size.y) * 0.46
 
-	draw_circle(center, r, Color(0.20, 0.15, 0.09, 0.92))
+	draw_circle(center, r, Color(0.04, 0.07, 0.12, 0.85))
 	if _map_tex != null:
 		_draw_map(center, r)
 		_draw_marker(center)
 	else:
-		draw_circle(center, r * 0.68, Color(0.36, 0.29, 0.18, 0.55))
-		draw_line(center + Vector2(-r * 0.85, 0), center + Vector2(r * 0.85, 0), Color(0.75, 0.72, 0.60, 0.18), 1.0)
-		draw_line(center + Vector2(0, -r * 0.85), center + Vector2(0, r * 0.85), Color(0.75, 0.72, 0.60, 0.18), 1.0)
+		draw_circle(center, r * 0.68, Color(0.12, 0.18, 0.28, 0.55))
+		draw_line(center + Vector2(-r * 0.85, 0), center + Vector2(r * 0.85, 0), Color(0.75, 0.84, 0.95, 0.18), 1.0)
+		draw_line(center + Vector2(0, -r * 0.85), center + Vector2(0, r * 0.85), Color(0.75, 0.84, 0.95, 0.18), 1.0)
 		var nx := clampf(float(player_cell.x) / float(map_bounds.x) - 0.5, -0.45, 0.45)
 		var ny := clampf(0.5 - float(player_cell.y) / float(map_bounds.y), -0.45, 0.45)
 		_draw_marker(center + Vector2(nx, ny) * (r * 1.65))
 
-	draw_arc(center, r + 2.0, 0.0, TAU, 48, Color(0.08, 0.05, 0.03, 1.0), 3.0, true)
-	draw_arc(center, r, 0.0, TAU, 48, Color(0.76, 0.62, 0.31, 0.95), 3.0, true)
+	draw_arc(center, r + 2.0, 0.0, TAU, 48, Color(0.0, 0.02, 0.06, 0.9), 3.0, true)
+	draw_arc(center, r, 0.0, TAU, 48, Color(0.75, 0.84, 0.95, 0.85), 3.0, true)
 
 
 ## The map picture inside the circle: a textured polygon whose UVs are the cells around the player.
@@ -96,5 +96,5 @@ func _draw_marker(dot: Vector2) -> void:
 	var fwd := Vector2(cos(rad), sin(rad)) * 9.0
 	var side := Vector2(-fwd.y, fwd.x) * 0.55
 	var tri := PackedVector2Array([dot + fwd, dot - fwd * 0.4 + side, dot - fwd * 0.4 - side])
-	draw_colored_polygon(tri, Color(0.97, 0.86, 0.44, 0.96))
-	draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), Color(0.1, 0.05, 0.02, 0.9), 1.5, true)
+	draw_colored_polygon(tri, Color(1.0, 0.835, 0.42, 0.98))
+	draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), Color(0.0, 0.03, 0.08, 0.9), 1.5, true)

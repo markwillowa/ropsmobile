@@ -22,7 +22,11 @@ enum State {
 	ERROR,
 }
 
-const HOTBAR_SIZE := 6
+const HOTBAR_SIZE := 12
+const POTION_SLOTS := 2
+## Attack button: the nearest monster within this many cells is the target.
+const ATTACK_SEARCH_CELLS := 14
+const CHAT_HISTORY_MAX := 50
 const KEEPALIVE_INTERVAL_SEC := 12.0
 # Mobile networks can take a few seconds to wake up after the app comes back to the front.
 const RESUME_PING_TIMEOUT_SEC := 10.0
@@ -39,6 +43,10 @@ signal player_position_corrected(pos: Vector2i)
 signal skills_updated(skills: Array, skill_points: int)
 signal skill_cast_result(ok: bool, skill_id: int, level: int, message: String, target_id: int, ground_pos: Vector2i)
 signal hotbar_updated(slots: Array)
+## Potion quick slots hold item ids (0 = empty); the HUD shows how many of each are left.
+signal potion_slots_updated(item_ids: Array)
+## A chat line for the chat box. kind: "public", "self", "broadcast", "broadcast2", "npc", "system".
+signal chat_received(kind: String, text: String)
 ## Feature windows (Inventory, Equipment, Party, Guild, Friends) listen to these.
 ## Only stats are fed by the server today; the other lists stay empty until their
 ## packets are decoded (see README section 11).
@@ -121,7 +129,10 @@ var player_stats: Dictionary = {
 	"str_plus": 0, "agi_plus": 0, "vit_plus": 0, "int_plus": 0, "dex_plus": 0, "luk_plus": 0,
 }
 var skills: Array[Dictionary] = []
-var hotbar_slots: Array[int] = [0, 0, 0, 0, 0, 0]
+var hotbar_slots: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+var potion_slots: Array[int] = [0, 0]
+## Recent chat lines, oldest first: [{ "kind", "text" }].
+var chat_log: Array[Dictionary] = []
 
 ## Item entries: { "index", "item_id", "name", "amount", "equip_slot" (0 = not equipped),
 ## "equippable", "type" }. Equipment is the subset with equip_slot != 0.
@@ -427,6 +438,106 @@ func assign_skill_to_hotbar(slot_index: int, skill_id: int) -> void:
 	hotbar_updated.emit(hotbar_slots.duplicate())
 
 
+## Puts an item (by item id, so it survives the inventory index changing) in a potion quick slot.
+func assign_item_to_potion_slot(slot_index: int, item_id: int) -> void:
+	if slot_index < 0 or slot_index >= POTION_SLOTS:
+		return
+	potion_slots[slot_index] = item_id
+	potion_slots_updated.emit(potion_slots.duplicate())
+
+
+## How many of an item id the character carries (all stacks).
+func count_item(item_id: int) -> int:
+	var n := 0
+	for it in inventory:
+		if int(it.get("item_id", 0)) == item_id:
+			n += int(it.get("amount", 0))
+	return n
+
+
+## Uses the item in a potion quick slot. Returns false (nothing sent) when the slot is empty
+## or none of that item is left.
+func use_potion_slot(slot_index: int) -> bool:
+	if state != State.IN_GAME or slot_index < 0 or slot_index >= POTION_SLOTS:
+		return false
+	var item_id := potion_slots[slot_index]
+	if item_id <= 0:
+		return false
+	for it in inventory:
+		if int(it.get("item_id", 0)) == item_id and int(it.get("amount", 0)) > 0:
+			request_use_item(int(it["index"]))
+			return true
+	return false
+
+
+## The id of the nearest live monster within ATTACK_SEARCH_CELLS of the player, or 0.
+func find_nearest_monster() -> int:
+	var best_id := 0
+	var best_d := ATTACK_SEARCH_CELLS + 1
+	for uid in units:
+		var u: Dictionary = units[uid]
+		if int(u.get("object_type", -1)) != RAthenaPackets.UNIT_MOB:
+			continue
+		var d := maxi(absi(int(u.get("x", 0)) - confirmed_pos.x), absi(int(u.get("y", 0)) - confirmed_pos.y))
+		if d < best_d:
+			best_d = d
+			best_id = int(uid)
+	return best_id
+
+
+## Starts attacking a unit; the server walks the character into range and keeps hitting
+## (ACT_ATTACK_REPEAT) until the target dies or the player moves.
+func request_attack(target_id: int) -> void:
+	if state != State.IN_GAME or target_id <= 0:
+		return
+	_send_map_packet(RAthenaPackets.encode_cz_request_act(profile, target_id, RAthenaPackets.ACT_ATTACK_REPEAT))
+
+
+## Attack button: the nearest monster. Returns its id, or 0 when none is in range.
+func attack_nearest() -> int:
+	var target := find_nearest_monster()
+	if target > 0:
+		request_attack(target)
+	return target
+
+
+## Public chat. The server echoes it back (ZC_NOTIFY_PLAYERCHAT), which is what the chat box shows.
+func send_chat(text: String) -> void:
+	var t := text.strip_edges()
+	if state != State.IN_GAME or t.is_empty():
+		return
+	_send_map_packet(RAthenaPackets.encode_cz_request_chat(profile, str(player_stats.get("name", "")), t))
+
+
+func _add_chat_line(kind: String, text: String) -> void:
+	if text.is_empty():
+		return
+	chat_log.append({"kind": kind, "text": text})
+	while chat_log.size() > CHAT_HISTORY_MAX:
+		chat_log.pop_front()
+	chat_received.emit(kind, text)
+
+
+func _dispatch_chat_packet(opcode: int, pkt: PackedByteArray) -> bool:
+	var kind := ""
+	if opcode == profile.get_opcode("ZC_NOTIFY_CHAT"):
+		kind = "public"
+	elif opcode == profile.get_opcode("ZC_NOTIFY_PLAYERCHAT"):
+		kind = "self"
+	elif opcode == profile.get_opcode("ZC_BROADCAST"):
+		kind = "broadcast"
+	elif opcode == profile.get_opcode("ZC_BROADCAST2"):
+		kind = "broadcast2"
+	elif opcode == profile.get_opcode("ZC_NPC_CHAT"):
+		kind = "npc"
+	if kind == "":
+		return false
+	var msg := RAthenaPackets.decode_chat(pkt, kind)
+	if msg.get("ok", false):
+		_add_chat_line(kind, str(msg["text"]))
+	return true
+
+
 func get_skill(skill_id: int) -> Dictionary:
 	for s in skills:
 		if int(s.get("skill_id", 0)) == skill_id:
@@ -464,6 +575,7 @@ func reset_session_data() -> void:
 	units.clear()
 	skills.clear()
 	inventory.clear()
+	chat_log.clear()
 	_inventory_loading = false
 	_pending_inventory.clear()
 	party = {}
@@ -771,6 +883,9 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		return
 
 	if _dispatch_inventory_packet(opcode, pkt):
+		return
+
+	if _dispatch_chat_packet(opcode, pkt):
 		return
 
 	if opcode == profile.get_opcode("ZC_SKILLINFO_LIST"):

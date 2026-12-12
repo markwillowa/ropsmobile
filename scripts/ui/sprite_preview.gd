@@ -135,7 +135,7 @@ func _draw() -> void:
 		var fs := get_theme_default_font_size()
 		var hint := HINT_DOWNLOADING if _waiting_exact else HINT_NO_SHEET
 		draw_multiline_string(font, Vector2(0, size.y * 0.5 - fs), hint, HORIZONTAL_ALIGNMENT_CENTER,
-			size.x, fs, -1, Color(0.45, 0.40, 0.33, 0.9))
+			size.x, fs, -1, Color(0.61, 0.69, 0.79, 0.9))
 		return
 	var frames := _sheet.frames(action, direction)
 	if frames.is_empty():

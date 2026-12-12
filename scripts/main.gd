@@ -144,6 +144,22 @@ func _connect_signals() -> void:
 	game_hud.disconnect_pressed.connect(_on_back_to_login)
 	game_hud.reconnect_pressed.connect(_on_back_to_login)
 	game_hud.hotbar_skill_triggered.connect(_on_trigger_skill_cast)
+	game_hud.attack_pressed.connect(func():
+		if session.attack_nearest() == 0:
+			game_hud.show_toast("No monster nearby.", true)
+	)
+	game_hud.potion_slot_pressed.connect(func(slot: int):
+		if session.potion_slots[slot] <= 0:
+			game_menu.open_page(GameMenu.Page.INVENTORY)
+			game_hud.show_toast("Pick a usable item and tap Quick slot %d." % (slot + 1))
+		elif not session.use_potion_slot(slot):
+			game_hud.show_toast("None left.", true)
+	)
+	game_hud.chat_submitted.connect(session.send_chat)
+	game_menu.potion_slot_requested.connect(func(slot: int, item_id: int):
+		session.assign_item_to_potion_slot(slot, item_id)
+		game_hud.show_toast("Quick slot %d set." % (slot + 1))
+	)
 	game_hud.joystick_move_step.connect(func(dir: Vector2):
 		game_world.step_move_from_joystick(dir)
 	)

@@ -23,7 +23,7 @@ var _picking_hotbar_slot: bool = false
 @onready var level_up_button: Button = $CenterContainer/Panel/VBox/BodyMargin/Body/Inspector/ActionRow/LevelUpButton
 @onready var assign_button: Button = $CenterContainer/Panel/VBox/BodyMargin/Body/Inspector/ActionRow/AssignButton
 @onready var cast_button: Button = $CenterContainer/Panel/VBox/BodyMargin/Body/Inspector/ActionRow/CastButton
-@onready var slot_picker: HBoxContainer = $CenterContainer/Panel/VBox/BodyMargin/Body/Inspector/SlotPickerRow
+@onready var slot_picker: GridContainer = $CenterContainer/Panel/VBox/BodyMargin/Body/Inspector/SlotPickerRow
 @onready var feedback_label: Label = $CenterContainer/Panel/VBox/BodyMargin/Body/Inspector/FeedbackLabel
 
 
@@ -134,8 +134,8 @@ func _build_slot_picker_buttons() -> void:
 		return
 	for i in range(GameSession.HOTBAR_SIZE):
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(58, 40)
-		btn.text = "Pad %d" % (i + 1)
+		btn.custom_minimum_size = Vector2(48, 40)
+		btn.text = str(i + 1)
 		RopsTheme.style_primary_button(btn, 6)
 		btn.pressed.connect(_on_hotbar_slot_picked.bind(i))
 		slot_picker.add_child(btn)
@@ -147,7 +147,7 @@ func _on_assign_pressed() -> void:
 	_picking_hotbar_slot = not _picking_hotbar_slot
 	slot_picker.visible = _picking_hotbar_slot
 	if _picking_hotbar_slot and feedback_label != null:
-		feedback_label.text = "Tap a hotbar pad (1-%d) below to assign." % GameSession.HOTBAR_SIZE
+		feedback_label.text = "Tap a skill slot (1-%d) below to assign." % GameSession.HOTBAR_SIZE
 
 
 func _on_hotbar_slot_picked(slot_idx: int) -> void:
@@ -157,7 +157,7 @@ func _on_hotbar_slot_picked(slot_idx: int) -> void:
 	slot_picker.visible = false
 	assign_slot_requested.emit(slot_idx, _selected_skill_id)
 	if feedback_label != null:
-		feedback_label.text = "Assigned to Hotbar Pad %d." % (slot_idx + 1)
+		feedback_label.text = "Assigned to skill slot %d." % (slot_idx + 1)
 
 
 func _on_level_up_pressed() -> void:

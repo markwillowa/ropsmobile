@@ -1,13 +1,17 @@
 class_name GameHUD
 extends Control
-## Mobile game HUD combining classic RO status, circular minimap, virtual thumbstick,
-## radial skill hotbar arc, camera orbit/zoom controls, and reconnect modal.
+## Mobile game HUD: status card and round menu buttons (top left), minimap (top right),
+## thumbstick and chat box (bottom left), and bottom right the attack button inside a fan
+## of 6 skill buttons (a switch flips them between slots 1-6 and 7-12) with two potion quick slots, plus the reconnect modal.
 
 signal skills_pressed()
 signal menu_pressed()
 signal disconnect_pressed()
 signal reconnect_pressed()
 signal hotbar_skill_triggered(skill_id: int)
+signal attack_pressed()
+signal potion_slot_pressed(slot_index: int)
+signal chat_submitted(text: String)
 signal ground_target_cancelled()
 signal joystick_move_step(stick_dir: Vector2)
 signal camera_orbit_requested(delta_deg: float)
@@ -19,6 +23,18 @@ signal world_tapped(screen_pos: Vector2)
 
 var _session: GameSession = null
 var _hotbar_buttons: Array[Button] = []
+var _potion_buttons: Array[Button] = []
+## Which six skill slots the fan shows: page 0 = slots 1-6, page 1 = slots 7-12.
+var _skill_page: int = 0
+var skill_switch_btn: Button = null
+var attack_btn: Button = null
+var orbit_left_btn: Button = null
+var orbit_right_btn: Button = null
+var chat_log_label: RichTextLabel = null
+var chat_input: LineEdit = null
+var chat_toggle_btn: Button = null
+var chat_send_btn: Button = null
+var _chat_lines: Array[String] = []
 var _toast_timer: float = 0.0
 var _stick_dir := Vector2.ZERO
 var _ping_ms: int = 0
@@ -50,16 +66,6 @@ var _last_cell := Vector2i(156, 191)
 
 @onready var joystick: VirtualJoystick = $JoystickAnchor/VirtualJoystick
 
-@onready var orbit_left_btn: Button = $RightControlsAnchor/OrbitLeftBtn
-@onready var orbit_right_btn: Button = $RightControlsAnchor/OrbitRightBtn
-@onready var primary_action_btn: Button = $RightControlsAnchor/PrimaryActionBtn
-@onready var skill_pad_0: Button = $RightControlsAnchor/SkillPad0
-@onready var skill_pad_1: Button = $RightControlsAnchor/SkillPad1
-@onready var skill_pad_2: Button = $RightControlsAnchor/SkillPad2
-@onready var skill_pad_3: Button = $RightControlsAnchor/SkillPad3
-@onready var skill_pad_4: Button = $RightControlsAnchor/SkillPad4
-@onready var skill_pad_5: Button = $RightControlsAnchor/SkillPad5
-
 @onready var ground_banner: PanelContainer = $GroundTargetBanner
 @onready var ground_banner_label: Label = $GroundTargetBanner/Margin/HBox/Label
 @onready var ground_cancel_btn: Button = $GroundTargetBanner/Margin/HBox/CancelButton
@@ -74,7 +80,8 @@ var _last_cell := Vector2i(156, 191)
 
 
 func _ready() -> void:
-	_hotbar_buttons = [skill_pad_0, skill_pad_1, skill_pad_2, skill_pad_3, skill_pad_4, skill_pad_5]
+	_build_action_fan()
+	_build_chat_box()
 	_add_world_tap_catcher()
 	_apply_theme()
 	_capture_edge_offsets()
@@ -89,7 +96,9 @@ func _ready() -> void:
 	orbit_right_btn.pressed.connect(func(): camera_orbit_requested.emit(22.5))
 	zoom_in_btn.pressed.connect(func(): minimap_widget.zoom_in())
 	zoom_out_btn.pressed.connect(func(): minimap_widget.zoom_out())
-	primary_action_btn.pressed.connect(_on_primary_action_pressed)
+	attack_btn.pressed.connect(func(): attack_pressed.emit())
+	for i in range(_potion_buttons.size()):
+		_potion_buttons[i].pressed.connect(func(): potion_slot_pressed.emit(i))
 
 	joystick.direction_changed.connect(_on_joystick_dir)
 	joystick.stick_released.connect(_on_joystick_released)
@@ -114,7 +123,7 @@ func _ready() -> void:
 	ground_banner.visible = false
 	toast_panel.visible = false
 	reconnect_overlay.visible = false
-	_refresh_primary_action_label()
+	update_potion_slots([], [])
 
 
 func bind_session(game_session: GameSession) -> void:
@@ -133,6 +142,21 @@ func bind_session(game_session: GameSession) -> void:
 		_session.skills_updated.connect(_on_session_skills_updated)
 	if not _session.ping_updated.is_connected(func(ms): _ping_ms = ms):
 		_session.ping_updated.connect(func(ms): _ping_ms = ms)
+	if not _session.potion_slots_updated.is_connected(_refresh_potions):
+		_session.potion_slots_updated.connect(_refresh_potions)
+	if not _session.inventory_updated.is_connected(_refresh_potions):
+		_session.inventory_updated.connect(_refresh_potions)
+	if not _session.chat_received.is_connected(add_chat_line):
+		_session.chat_received.connect(add_chat_line)
+
+
+func _refresh_potions(_ignored: Array = []) -> void:
+	if _session == null:
+		return
+	var counts: Array = []
+	for item_id in _session.potion_slots:
+		counts.append(_session.count_item(int(item_id)))
+	update_potion_slots(_session.potion_slots, counts)
 
 
 func _on_session_move(_src: Vector2i, dst: Vector2i, _t: int) -> void:
@@ -207,56 +231,227 @@ func update_map_coords(map_name: String, pos: Vector2i) -> void:
 
 
 func update_hotbar(slots: Array) -> void:
-	for i in range(mini(slots.size(), _hotbar_buttons.size())):
-		var sid := int(slots[i])
+	var offset := _skill_page * SKILLS_PER_PAGE
+	for i in range(_hotbar_buttons.size()):
+		var sid := int(slots[offset + i]) if offset + i < slots.size() else 0
 		var btn := _hotbar_buttons[i]
 		if sid <= 0 or _session == null:
 			btn.text = "+"
 			btn.disabled = false
-			RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HUD_BG, RopsTheme.COL_BRONZE_DARK)
+			RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HUD_BG, Color(RopsTheme.COL_GOLD_BORDER, 0.45))
 			continue
 		var sk := _session.get_skill(sid)
 		if sk.is_empty():
 			btn.text = "#%d" % sid
 			btn.disabled = false
 			continue
-		btn.text = "%s\nLv%d\n%dSP" % [str(sk["short"]), int(sk["level"]), int(sk["sp"])]
-		var can_cast := int(sk["level"]) > 0
-		btn.disabled = not can_cast
-		RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HEADER_BG, RopsTheme.COL_GOLD_BRIGHT)
-	_refresh_primary_action_label()
+		btn.text = "%s\n%d" % [str(sk["short"]), int(sk["level"])]
+		btn.disabled = int(sk["level"]) <= 0
+		RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HEADER_BG, RopsTheme.COL_ACCENT)
 
 
-func _refresh_primary_action_label() -> void:
-	if primary_action_btn == null:
+## Potion quick slots: item_ids[i] (0 = empty) and how many are left.
+func update_potion_slots(item_ids: Array, counts: Array) -> void:
+	for i in range(_potion_buttons.size()):
+		var btn := _potion_buttons[i]
+		var item_id := int(item_ids[i]) if i < item_ids.size() else 0
+		if item_id <= 0:
+			btn.text = "+"
+			btn.disabled = false
+			RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HUD_BG, Color(RopsTheme.COL_GOLD_BORDER, 0.45))
+			continue
+		var n := int(counts[i]) if i < counts.size() else 0
+		btn.text = "%s\n%d" % [ItemCatalog.item_name(item_id).substr(0, 6), n]
+		btn.disabled = n <= 0
+		RopsTheme.style_circle_action_button(btn, Color(0.30, 0.08, 0.10, 0.80), Color(1.0, 0.55, 0.55, 0.8))
+
+
+## Bottom-right cluster. Positions are relative to the attack button's centre. Six skill
+## buttons sit on two rings (radius 120 / 192) of three, at left, diagonal and straight up;
+## the switch button flips them between slots 1-6 and 7-12.
+const ATTACK_SIZE := 124.0
+const SKILL_SIZE := 62.0
+const POTION_SIZE := 54.0
+const SWITCH_SIZE := 46.0
+const RING_RADII := [120.0, 192.0]
+const SKILLS_PER_PAGE := 6
+const ACTION_ANCHOR_SIZE := Vector2(480, 480)
+
+
+func _build_action_fan() -> void:
+	var anchor := $RightControlsAnchor as Control
+	var center := ACTION_ANCHOR_SIZE - Vector2(ATTACK_SIZE * 0.5 + 6.0, ATTACK_SIZE * 0.5 + 6.0)
+	attack_btn = _make_round_button(anchor, "AttackButton", "", ATTACK_SIZE, center, 17)
+	attack_btn.tooltip_text = "Attack"
+	_add_sword_icon(attack_btn)
+	_hotbar_buttons.clear()
+	for ring in range(RING_RADII.size()):
+		for k in range(3):
+			var ang := deg_to_rad(180.0 + 45.0 * k)
+			var pos: Vector2 = center + Vector2(cos(ang), sin(ang)) * float(RING_RADII[ring])
+			_hotbar_buttons.append(_make_round_button(anchor, "SkillSlot%d" % (ring * 3 + k + 1), "+", SKILL_SIZE, pos, 11))
+	skill_switch_btn = _make_round_button(anchor, "SkillSwitch", "", SWITCH_SIZE, center + Vector2(-262.0, 34.0), 11)
+	skill_switch_btn.pressed.connect(_on_skill_switch_pressed)
+	_potion_buttons.clear()
+	for i in range(GameSession.POTION_SLOTS):
+		var pos := center + Vector2(-330.0 - 62.0 * i, 34.0)
+		_potion_buttons.append(_make_round_button(anchor, "PotionSlot%d" % (i + 1), "+", POTION_SIZE, pos, 11))
+	orbit_left_btn = _make_round_button(anchor, "OrbitLeftBtn", "<", 42.0, center + Vector2(-74.0, -276.0), 16)
+	orbit_right_btn = _make_round_button(anchor, "OrbitRightBtn", ">", 42.0, center + Vector2(-24.0, -276.0), 16)
+	_refresh_switch_label()
+
+
+func _on_skill_switch_pressed() -> void:
+	_skill_page = 1 - _skill_page
+	_refresh_switch_label()
+	update_hotbar(_session.hotbar_slots if _session != null else [])
+
+
+func _refresh_switch_label() -> void:
+	if skill_switch_btn != null:
+		skill_switch_btn.text = "%d-%d" % [_skill_page * SKILLS_PER_PAGE + 1, (_skill_page + 1) * SKILLS_PER_PAGE]
+
+
+## Attack icon: crossed swords from assets/ui/icons/attack.svg. The SVG is rendered at run time
+## (Image.load_svg_from_string), so it needs no import step and stays sharp at any button size.
+const ATTACK_ICON_PATH := "res://assets/ui/icons/attack.svg"
+
+
+func _add_sword_icon(btn: Button) -> void:
+	var f := FileAccess.open(ATTACK_ICON_PATH, FileAccess.READ)
+	if f == null:
+		btn.text = "ATK"
 		return
-	var first_sid := _get_first_assigned_skill_id()
-	if first_sid > 0 and _session != null:
-		var sk := _session.get_skill(first_sid)
-		if not sk.is_empty():
-			primary_action_btn.text = "CAST\n%s" % str(sk["short"])
-			return
-	primary_action_btn.text = "SKILLS"
+	var img := Image.new()
+	var px := btn.custom_minimum_size.x * 0.62
+	if img.load_svg_from_string(f.get_as_text(), px / 64.0) != OK:
+		btn.text = "ATK"
+		return
+	btn.icon = ImageTexture.create_from_image(img)
+	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn.expand_icon = false
 
 
-func _get_first_assigned_skill_id() -> int:
-	if _session == null:
-		return 0
-	for sid in _session.hotbar_slots:
-		if int(sid) > 0:
-			return int(sid)
-	return 0
+func _make_round_button(parent: Control, node_name: String, text: String, diameter: float, center: Vector2, font_size: int) -> Button:
+	var b := Button.new()
+	b.name = node_name
+	b.text = text
+	b.custom_minimum_size = Vector2(diameter, diameter)
+	b.size = Vector2(diameter, diameter)
+	b.position = center - Vector2(diameter, diameter) * 0.5
+	b.clip_text = true
+	b.add_theme_font_size_override("font_size", font_size)
+	parent.add_child(b)
+	return b
 
 
-func _on_primary_action_pressed() -> void:
-	var sid := _get_first_assigned_skill_id()
-	if sid > 0:
-		hotbar_skill_triggered.emit(sid)
+## Bottom-left chat: a see-through log of the last lines, and a round chat button that
+## opens a text field with Send.
+const CHAT_VISIBLE_LINES := 6
+const CHAT_COLORS := {
+	"self": "#d8ecff", "public": "#ffffff", "npc": "#9fe3a8",
+	"broadcast": "#ffd56b", "broadcast2": "#ffd56b", "system": "#61bdff",
+}
+
+
+func _build_chat_box() -> void:
+	var anchor := $ChatAnchor as Control
+	var box := VBoxContainer.new()
+	box.name = "ChatBox"
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.alignment = BoxContainer.ALIGNMENT_END
+	box.add_theme_constant_override("separation", 6)
+	anchor.add_child(box)
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var log_panel := PanelContainer.new()
+	log_panel.name = "ChatLogPanel"
+	log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	log_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var sb := RopsTheme.make_panel_style(Color(0.0, 0.02, 0.06, 0.38), Color(1, 1, 1, 0.0), 10, 0)
+	sb.shadow_size = 0
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	log_panel.add_theme_stylebox_override("panel", sb)
+	box.add_child(log_panel)
+
+	chat_log_label = RichTextLabel.new()
+	chat_log_label.name = "ChatLog"
+	chat_log_label.bbcode_enabled = true
+	chat_log_label.scroll_active = false
+	chat_log_label.scroll_following = true
+	chat_log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chat_log_label.add_theme_font_size_override("normal_font_size", 13)
+	chat_log_label.add_theme_color_override("default_color", RopsTheme.COL_TEXT_LIGHT)
+	chat_log_label.add_theme_color_override("font_outline_color", Color(0, 0.02, 0.06, 0.9))
+	chat_log_label.add_theme_constant_override("outline_size", 3)
+	log_panel.add_child(chat_log_label)
+
+	var row := HBoxContainer.new()
+	row.name = "ChatRow"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 6)
+	box.add_child(row)
+
+	chat_toggle_btn = Button.new()
+	chat_toggle_btn.name = "ChatButton"
+	chat_toggle_btn.text = "Chat"
+	chat_toggle_btn.custom_minimum_size = Vector2(48, 48)
+	chat_toggle_btn.add_theme_font_size_override("font_size", 11)
+	row.add_child(chat_toggle_btn)
+
+	chat_input = LineEdit.new()
+	chat_input.name = "ChatInput"
+	chat_input.placeholder_text = "Say something..."
+	chat_input.max_length = RAthenaPackets.CHAT_TEXT_MAX
+	chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chat_input.custom_minimum_size = Vector2(0, 44)
+	chat_input.visible = false
+	row.add_child(chat_input)
+
+	chat_send_btn = Button.new()
+	chat_send_btn.name = "ChatSend"
+	chat_send_btn.text = "Send"
+	chat_send_btn.custom_minimum_size = Vector2(72, 44)
+	chat_send_btn.visible = false
+	row.add_child(chat_send_btn)
+
+	chat_toggle_btn.pressed.connect(func(): set_chat_input_open(not chat_input.visible))
+	chat_send_btn.pressed.connect(_submit_chat)
+	chat_input.text_submitted.connect(func(_t): _submit_chat())
+
+
+func set_chat_input_open(open: bool) -> void:
+	chat_input.visible = open
+	chat_send_btn.visible = open
+	if open:
+		chat_input.grab_focus()
 	else:
-		skills_pressed.emit()
+		chat_input.release_focus()
 
 
-func _on_hotbar_slot_pressed(slot_idx: int) -> void:
+func _submit_chat() -> void:
+	var t := chat_input.text.strip_edges()
+	chat_input.text = ""
+	if not t.is_empty():
+		chat_submitted.emit(t)
+	set_chat_input_open(false)
+
+
+func add_chat_line(kind: String, text: String) -> void:
+	if chat_log_label == null:
+		return
+	var col: String = CHAT_COLORS.get(kind, "#ffffff")
+	_chat_lines.append("[color=%s]%s[/color]" % [col, text.replace("[", "[lb]")])
+	while _chat_lines.size() > CHAT_VISIBLE_LINES:
+		_chat_lines.pop_front()
+	chat_log_label.text = "\n".join(_chat_lines)
+
+
+func _on_hotbar_slot_pressed(button_idx: int) -> void:
+	var slot_idx := _skill_page * SKILLS_PER_PAGE + button_idx
 	if _session == null or slot_idx < 0 or slot_idx >= _session.hotbar_slots.size():
 		return
 	var sid := int(_session.hotbar_slots[slot_idx])
@@ -429,7 +624,7 @@ func hide_reconnecting() -> void:
 var _edge_base: Dictionary = {}
 
 func _capture_edge_offsets() -> void:
-	for n in [$TopLeftCluster, $JoystickAnchor, $MenuBar, $TopRightCluster, $RightControlsAnchor]:
+	for n in [$TopLeftCluster, $JoystickAnchor, $MenuBar, $ChatAnchor, $TopRightCluster, $RightControlsAnchor]:
 		var c := n as Control
 		_edge_base[c] = Vector2(c.offset_left, c.offset_right)
 
@@ -447,35 +642,38 @@ func _apply_safe_area() -> void:
 		right = 0.0
 	for c in _edge_base:
 		var base: Vector2 = _edge_base[c]
-		var shift := left if (c == $TopLeftCluster or c == $JoystickAnchor) else -right
+		var shift := left if (c == $TopLeftCluster or c == $JoystickAnchor or c == $MenuBar or c == $ChatAnchor) else -right
 		c.offset_left = base.x + shift
 		c.offset_right = base.y + shift
 
 
 func _apply_theme() -> void:
 	RopsTheme.style_hud_panel(status_card)
-	level_badge.add_theme_stylebox_override("panel", RopsTheme.make_circle_button_style(RopsTheme.COL_PRIMARY_BTN, RopsTheme.COL_GOLD_BRIGHT, 3))
+	level_badge.add_theme_stylebox_override("panel", RopsTheme.make_circle_button_style(RopsTheme.COL_HEADER_BG, RopsTheme.COL_GOLD_BRIGHT, 2))
 	RopsTheme.outline_label(level_badge_label, RopsTheme.COL_GOLD_BRIGHT, 4)
 	RopsTheme.outline_label(name_label, RopsTheme.COL_GOLD_BRIGHT, 4)
-	RopsTheme.outline_label(map_coord_label, Color(0.86, 0.80, 0.68), 3)
+	RopsTheme.outline_label(map_coord_label, RopsTheme.COL_INK_MUTED, 3)
 	RopsTheme.style_progress_bar(hp_bar, RopsTheme.COL_HP_FILL)
 	RopsTheme.style_progress_bar(sp_bar, RopsTheme.COL_SP_FILL)
 
-	RopsTheme.style_hud_pill_button(menu_button)
-	RopsTheme.style_hud_pill_button(skills_button)
-	RopsTheme.style_hud_pill_button(cam_reset_button)
-	RopsTheme.style_hud_pill_button(disconnect_button)
+	for btn in [menu_button, skills_button, cam_reset_button, disconnect_button]:
+		RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HUD_BG)
 
 	RopsTheme.style_hud_panel(telemetry_panel)
 	RopsTheme.style_hud_panel(map_badge)
-	RopsTheme.style_circle_action_button(zoom_in_btn, RopsTheme.COL_HEADER_BG)
-	RopsTheme.style_circle_action_button(zoom_out_btn, RopsTheme.COL_HEADER_BG)
+	RopsTheme.style_circle_action_button(zoom_in_btn, RopsTheme.COL_HUD_BG)
+	RopsTheme.style_circle_action_button(zoom_out_btn, RopsTheme.COL_HUD_BG)
 
-	RopsTheme.style_circle_action_button(orbit_left_btn, RopsTheme.COL_HEADER_BG)
-	RopsTheme.style_circle_action_button(orbit_right_btn, RopsTheme.COL_HEADER_BG)
-	RopsTheme.style_circle_action_button(primary_action_btn, RopsTheme.COL_PRIMARY_BTN, RopsTheme.COL_GOLD_BRIGHT)
+	RopsTheme.style_circle_action_button(orbit_left_btn, RopsTheme.COL_HUD_BG)
+	RopsTheme.style_circle_action_button(orbit_right_btn, RopsTheme.COL_HUD_BG)
+	RopsTheme.style_circle_action_button(attack_btn, Color(RopsTheme.COL_DANGER, 0.88), Color(1.0, 0.75, 0.70, 0.9))
+	attack_btn.add_theme_stylebox_override("normal", _attack_style())
 	for b in _hotbar_buttons:
-		RopsTheme.style_circle_action_button(b, RopsTheme.COL_HUD_BG, RopsTheme.COL_BRONZE_DARK)
+		RopsTheme.style_circle_action_button(b, RopsTheme.COL_HUD_BG, Color(RopsTheme.COL_GOLD_BORDER, 0.45))
+	for btn in [chat_toggle_btn]:
+		RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HUD_BG)
+	RopsTheme.style_circle_action_button(skill_switch_btn, RopsTheme.COL_HEADER_BG, RopsTheme.COL_ACCENT)
+	RopsTheme.style_primary_button(chat_send_btn, 8)
 
 	RopsTheme.style_hud_panel(ground_banner)
 	RopsTheme.style_hud_pill_button(ground_cancel_btn)
@@ -483,3 +681,11 @@ func _apply_theme() -> void:
 	RopsTheme.style_parchment_panel(reconnect_panel)
 	RopsTheme.style_primary_button(reconnect_btn, 6)
 	RopsTheme.style_secondary_button(logout_btn, 6)
+
+
+## Attack button: red glass with a bright double rim, the one control meant to stand out.
+func _attack_style() -> StyleBoxFlat:
+	var sb := RopsTheme.make_circle_button_style(Color(RopsTheme.COL_DANGER, 0.88), Color(1.0, 0.80, 0.74, 0.95), 3)
+	sb.shadow_color = Color(RopsTheme.COL_DANGER, 0.45)
+	sb.shadow_size = 10
+	return sb

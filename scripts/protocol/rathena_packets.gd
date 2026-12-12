@@ -959,3 +959,61 @@ static func encode_cz_req_takeoff_equip(profile: ProtocolProfile, index: int) ->
 	w.write_u16(profile.get_opcode("CZ_REQ_TAKEOFF_EQUIP"))
 	w.write_u16(index)
 	return w.to_bytes()
+
+
+# --- Attack and chat -------------------------------------------------------------------------
+
+## CZ_REQUEST_ACT action types (clif.cpp clif_parse_ActionRequest_sub).
+const ACT_ATTACK_ONCE := 0
+const ACT_ATTACK_REPEAT := 7
+
+## 0x0437 CZ_REQUEST_ACT <target id>.L <action>.B
+## (clif_shuffle.hpp: parseable_packet(0x0437,7,clif_parse_ActionRequest,2,6)).
+static func encode_cz_request_act(profile: ProtocolProfile, target_id: int, action: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_REQUEST_ACT"))
+	w.write_u32(target_id)
+	w.write_u8(action)
+	return w.to_bytes()
+
+
+## Longest chat text the client sends (rAthena's CHAT_SIZE_MAX is 255 including the name).
+const CHAT_TEXT_MAX := 200
+
+## 0x00F3 CZ_REQUEST_CHAT <len>.W <"Name : text">.?B (null-terminated).
+## rAthena drops the message unless it starts with the character's own name and " : ".
+static func encode_cz_request_chat(profile: ProtocolProfile, char_name: String, text: String) -> PackedByteArray:
+	var body := ("%s : %s" % [char_name, text.substr(0, CHAT_TEXT_MAX)]).to_utf8_buffer()
+	body.append(0)
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_REQUEST_CHAT"))
+	w.write_u16(4 + body.size())
+	w.write_bytes(body)
+	return w.to_bytes()
+
+
+## Server chat packets, all variable length. Returns { ok, kind, gid, text }:
+## 0x008D ZC_NOTIFY_CHAT <len>.W <GID>.L <msg>  (someone else's public chat)
+## 0x008E ZC_NOTIFY_PLAYERCHAT <len>.W <msg>    (your own chat echoed back)
+## 0x009A ZC_BROADCAST <len>.W <msg>            (server announcement)
+## 0x01C3 ZC_BROADCAST2 <len>.W <color>.L <type>.W <size>.W <align>.W <y>.W <msg>
+## 0x02C1 ZC_NPC_CHAT <len>.W <GID>.L <color>.L <msg>
+static func decode_chat(pkt: PackedByteArray, kind: String) -> Dictionary:
+	const HEAD := {"public": 8, "self": 4, "broadcast": 4, "broadcast2": 16, "npc": 12}
+	var start := int(HEAD.get(kind, 4))
+	if pkt.size() < start:
+		return {"ok": false}
+	var r := ByteReader.new(pkt, 2)
+	var total := r.read_u16()
+	var gid := r.read_u32() if kind == "public" or kind == "npc" else 0
+	var end := mini(total, pkt.size())
+	if end < start:
+		return {"ok": false}
+	var raw := pkt.slice(start, end)
+	var nul := raw.find(0)
+	if nul >= 0:
+		raw = raw.slice(0, nul)
+	var text := raw.get_string_from_utf8()
+	if text.is_empty() and raw.size() > 0:
+		text = raw.get_string_from_ascii()
+	return {"ok": true, "kind": kind, "gid": gid, "text": text.strip_edges()}

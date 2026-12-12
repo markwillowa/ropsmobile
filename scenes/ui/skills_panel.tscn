@@ -42,7 +42,7 @@ theme_override_constants/separation = 0
 [node name="HeaderBar" type="ColorRect" parent="CenterContainer/Panel/VBox"]
 custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
-color = Color(0.086, 0.173, 0.212, 1)
+color = Color(0.09, 0.145, 0.24, 1)
 
 [node name="Margin" type="MarginContainer" parent="CenterContainer/Panel/VBox/HeaderBar"]
 layout_mode = 1
@@ -66,7 +66,7 @@ text = "Skills"
 
 [node name="PointsLabel" type="Label" parent="CenterContainer/Panel/VBox/HeaderBar/Margin/HBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.95, 0.84, 0.49, 1)
+theme_override_colors/font_color = Color(1, 0.835, 0.42, 1)
 theme_override_font_sizes/font_size = 15
 text = "Skill Points: 0"
 
@@ -104,13 +104,13 @@ theme_override_constants/separation = 10
 
 [node name="TitleLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
+theme_override_colors/font_color = Color(0.92, 0.945, 0.985, 1)
 theme_override_font_sizes/font_size = 19
 text = "Select a skill"
 
 [node name="MetaLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.52, 0.12, 0.09, 1)
+theme_override_colors/font_color = Color(0.38, 0.74, 1, 1)
 theme_override_font_sizes/font_size = 14
 text = ""
 autowrap_mode = 3
@@ -118,7 +118,7 @@ autowrap_mode = 3
 [node name="DescLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
 size_flags_vertical = 3
-theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
+theme_override_colors/font_color = Color(0.61, 0.69, 0.79, 1)
 text = ""
 autowrap_mode = 3
 
@@ -141,13 +141,15 @@ custom_minimum_size = Vector2(114, 44)
 layout_mode = 2
 text = "Cast Skill"
 
-[node name="SlotPickerRow" type="HBoxContainer" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
+[node name="SlotPickerRow" type="GridContainer" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
+columns = 6
 
 [node name="FeedbackLabel" type="Label" parent="CenterContainer/Panel/VBox/BodyMargin/Body/Inspector"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.52, 0.12, 0.09, 1)
+theme_override_colors/font_color = Color(0.38, 0.74, 1, 1)
 text = ""
 autowrap_mode = 3

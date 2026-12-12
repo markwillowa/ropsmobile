@@ -222,6 +222,7 @@ static func create_rathena_20211103_pinned() -> ProtocolProfile:
 	p.register_packet("CZ_REQ_TAKEOFF_EQUIP", 0x00AB, 4)
 
 	# Known non-gameplay server packets so stream framing never desyncs
+	_register_combat_and_chat_packets(p)
 	_register_common_ignored_packets(p)
 	return p
 
@@ -252,6 +253,17 @@ static func create_unverified_reference_20180620() -> ProtocolProfile:
 	return p
 
 
+## Attack and chat: the same opcodes in both profiles (clif_packetdb.hpp / clif_shuffle.hpp).
+static func _register_combat_and_chat_packets(p: ProtocolProfile) -> void:
+	p.register_packet("CZ_REQUEST_ACT", 0x0437, 7)
+	p.register_packet("CZ_REQUEST_CHAT", 0x00F3, -1)
+	p.register_packet("ZC_NOTIFY_CHAT", 0x008D, -1)
+	p.register_packet("ZC_NOTIFY_PLAYERCHAT", 0x008E, -1)
+	p.register_packet("ZC_BROADCAST", 0x009A, -1)
+	p.register_packet("ZC_BROADCAST2", 0x01C3, -1)
+	p.register_packet("ZC_NPC_CHAT", 0x02C1, -1)
+
+
 static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 	p.register_ignored_packet(0x082D, -1)  # HC_ACCEPT_ENTER2
 	p.register_ignored_packet(0x020D, -1)  # HC_BLOCK_CHARACTER
@@ -269,8 +281,6 @@ static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 	p.register_ignored_packet(0x013A, 4)   # ZC_ATTACK_RANGE
 	p.register_ignored_packet(0x00B6, 6)   # ZC_SPRITE_CHANGE
 	p.register_ignored_packet(0x01D7, 15)  # ZC_SPRITE_CHANGE2 (15 bytes for PACKETVER >= 20180704/20181121)
-	p.register_ignored_packet(0x008E, -1)  # ZC_NOTIFY_PLAYERCHAT
-	p.register_ignored_packet(0x009A, -1)  # ZC_BROADCAST
 	p.register_ignored_packet(0x090F, -1)  # ZC_NOTIFY_NEWENTRY10
 	p.register_ignored_packet(0x0B0A, -1)  # equipment item list before 20200723 (0x0B39 is decoded instead)
 	p.register_ignored_packet(0x0ACB, 12)  # ZC_LONGLONGPAR_CHANGE

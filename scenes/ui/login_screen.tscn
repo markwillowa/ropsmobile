@@ -141,14 +141,14 @@ theme_override_constants/separation = 10
 
 [node name="CardHeader" type="Label" parent="CenterBox/LoginCard/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
+theme_override_colors/font_color = Color(0.92, 0.945, 0.985, 1)
 theme_override_font_sizes/font_size = 22
 text = "Adventurer Login"
 horizontal_alignment = 1
 
 [node name="UserLabel" type="Label" parent="CenterBox/LoginCard/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
+theme_override_colors/font_color = Color(0.61, 0.69, 0.79, 1)
 theme_override_font_sizes/font_size = 13
 text = "Username"
 
@@ -159,7 +159,7 @@ placeholder_text = "Username"
 
 [node name="PassLabel" type="Label" parent="CenterBox/LoginCard/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
+theme_override_colors/font_color = Color(0.61, 0.69, 0.79, 1)
 theme_override_font_sizes/font_size = 13
 text = "Password"
 
@@ -171,7 +171,7 @@ secret = true
 
 [node name="RememberCheck" type="CheckBox" parent="CenterBox/LoginCard/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
+theme_override_colors/font_color = Color(0.61, 0.69, 0.79, 1)
 text = "Remember username"
 
 [node name="ButtonRow" type="HBoxContainer" parent="CenterBox/LoginCard/Margin/VBox"]
@@ -242,13 +242,13 @@ theme_override_constants/separation = 12
 
 [node name="Title" type="Label" parent="SettingsOverlay/CenterContainer/SettingsPanel/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
+theme_override_colors/font_color = Color(0.92, 0.945, 0.985, 1)
 theme_override_font_sizes/font_size = 20
 text = "Private Server Endpoint"
 
 [node name="ProfileInfoLabel" type="Label" parent="SettingsOverlay/CenterContainer/SettingsPanel/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.396, 0.322, 0.235, 1)
+theme_override_colors/font_color = Color(0.61, 0.69, 0.79, 1)
 theme_override_font_sizes/font_size = 12
 text = "PACKETVER: 20211103"
 autowrap_mode = 3
@@ -261,7 +261,7 @@ columns = 2
 
 [node name="HostLbl" type="Label" parent="SettingsOverlay/CenterContainer/SettingsPanel/Margin/VBox/Form"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
+theme_override_colors/font_color = Color(0.92, 0.945, 0.985, 1)
 text = "Server Host"
 
 [node name="HostInput" type="LineEdit" parent="SettingsOverlay/CenterContainer/SettingsPanel/Margin/VBox/Form"]
@@ -272,7 +272,7 @@ text = "52.63.183.124"
 
 [node name="PortLbl" type="Label" parent="SettingsOverlay/CenterContainer/SettingsPanel/Margin/VBox/Form"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.169, 0.11, 0.063, 1)
+theme_override_colors/font_color = Color(0.92, 0.945, 0.985, 1)
 text = "Login Port"
 
 [node name="PortInput" type="LineEdit" parent="SettingsOverlay/CenterContainer/SettingsPanel/Margin/VBox/Form"]
@@ -283,7 +283,7 @@ text = "6900"
 
 [node name="WarnLbl" type="Label" parent="SettingsOverlay/CenterContainer/SettingsPanel/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.55, 0.26, 0.12, 1)
+theme_override_colors/font_color = Color(0.38, 0.74, 1, 1)
 theme_override_font_sizes/font_size = 12
 text = "Raw TCP is for private LAN dev testing; TLS is required before public release."
 autowrap_mode = 3
@@ -340,7 +340,7 @@ theme_override_constants/separation = 0
 [node name="HeaderBar" type="ColorRect" parent="ServerSelectOverlay/CenterContainer/ServerPanel/VBox"]
 custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
-color = Color(0.086, 0.173, 0.212, 1)
+color = Color(0.09, 0.145, 0.24, 1)
 
 [node name="HeaderTitle" type="Label" parent="ServerSelectOverlay/CenterContainer/ServerPanel/VBox/HeaderBar"]
 layout_mode = 1
