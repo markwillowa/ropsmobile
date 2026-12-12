@@ -353,6 +353,24 @@ static func encode_cz_notify_actorinit(profile: ProtocolProfile) -> PackedByteAr
 	return w.to_bytes()
 
 
+## Char server keep-alive, every 12 s while on the character screens (rAthena PACKET_PING:
+## 0x0187 <account id>.L). Without it the char server drops the client after stall_time (60 s).
+static func encode_ch_ping(account_id: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0187)
+	w.write_u32(account_id)
+	return w.to_bytes()
+
+
+## Login server keep-alive while the server list is open (rAthena PACKET_CA_CONNECT_INFO_CHANGED:
+## 0x0200 <user id>.24B).
+static func encode_ca_connect_info_changed(username: String) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0200)
+	w.write_fixed_string(username, 24)
+	return w.to_bytes()
+
+
 static func encode_cz_request_time(profile: ProtocolProfile, client_tick: int) -> PackedByteArray:
 	var w := ByteWriter.new()
 	w.write_u16(profile.get_opcode("CZ_REQUEST_TIME"))

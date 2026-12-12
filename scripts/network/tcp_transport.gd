@@ -23,7 +23,8 @@ func connect_to_host(host: String, port: int, timeout_sec: float = 10.0) -> void
 	var err := _peer.connect_to_host(host, port)
 	if err != OK:
 		_connecting = false
-		transport_error.emit("Failed to initiate TCP connection to %s:%d (err %d)" % [host, port, err])
+		print("TcpTransport: cannot start a connection to %s:%d (err %d)" % [host, port, err])
+		transport_error.emit("Could not start a connection to the server (error %d)." % err)
 		return
 	_connecting = true
 
@@ -53,14 +54,16 @@ func poll(delta: float = 0.0) -> void:
 			connected.emit()
 		elif st == StreamPeerTCP.STATUS_ERROR or st == StreamPeerTCP.STATUS_NONE:
 			_connecting = false
-			transport_error.emit("Could not connect to %s:%d" % [_target_host, _target_port])
+			print("TcpTransport: could not connect to %s:%d" % [_target_host, _target_port])
+			transport_error.emit("Could not connect to the server.")
 			return
 		else:
 			_elapsed_connect += delta
 			if _elapsed_connect >= _timeout_sec:
 				_connecting = false
 				_peer.disconnect_from_host()
-				transport_error.emit("Connection to %s:%d timed out after %.0fs" % [_target_host, _target_port, _timeout_sec])
+				print("TcpTransport: %s:%d timed out after %.0f s" % [_target_host, _target_port, _timeout_sec])
+				transport_error.emit("The server did not answer (timed out after %.0f s)." % _timeout_sec)
 			return
 
 	if _was_connected:
@@ -76,7 +79,8 @@ func poll(delta: float = 0.0) -> void:
 					close("Socket read error (%d)" % int(res[0]))
 		elif st == StreamPeerTCP.STATUS_NONE or st == StreamPeerTCP.STATUS_ERROR:
 			_was_connected = false
-			disconnected.emit("Connection lost to %s:%d" % [_target_host, _target_port])
+			print("TcpTransport: connection lost to %s:%d" % [_target_host, _target_port])
+			disconnected.emit("Connection to the server was lost.")
 
 
 func close(reason: String = "Closed by client") -> void:

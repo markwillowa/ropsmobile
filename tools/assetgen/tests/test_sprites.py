@@ -98,6 +98,16 @@ def head_files(color):
     return spr, make_act_v25(actions, [150.0] * 104)
 
 
+def head_files_indexed(color):
+    """Like head_files, but an indexed (palette) frame, as real hair sprites are."""
+    spr = make_spr_v21([(2, 2, bytes([1, 1, 2, 2]))], [], [(0, 0, 0), color, GREEN])
+    actions = [[([(0, 0, 0, 0, 0)], [(0, 1)])] for _ in range(104)]
+    return spr, make_act_v25(actions, [150.0] * 104)
+
+
+YELLOW = (250, 200, 0)
+
+
 def pixel(sheet, sw, x, y):
     i = (y * sw + x) * 4
     return tuple(sheet[i:i + 4])
@@ -171,9 +181,14 @@ class SpriteCli(unittest.TestCase):
             files[f"data\\sprite\\인간족\\몸통\\{folder}\\검사_{folder}.spr"] = (b_spr, 0x01)
             files[f"data\\sprite\\인간족\\몸통\\{folder}\\검사_{folder}.act"] = (b_act, 0x01)
             for hair, color in ((1, BLUE), (3, GREEN)):
-                h_spr, h_act = head_files(color)
+                h_spr, h_act = head_files_indexed(color) if hair == 1 else head_files(color)
                 files[f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}.spr"] = (h_spr, 0x01)
                 files[f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}.act"] = (h_act, 0x01)
+            # hair 1, colour 2: palette index 1 becomes yellow (hair 3 has no colour 2 palette)
+            pal = bytearray(1024)
+            pal[4:8] = bytes(YELLOW) + b"\x00"
+            pal[8:12] = bytes(GREEN) + b"\x00"
+            files[f"data\\palette\\머리\\머리1_{folder}_2.pal"] = (bytes(pal), 0x01)
         make_grf(self.tmp / "data.grf", files)
         (self.tmp / "data.ini").write_text("[Data]\n0=data.grf\n")
 
@@ -205,6 +220,24 @@ class SpriteCli(unittest.TestCase):
         r = self.run_tool("--sex", "m", "--job", "0,1", "--hair", "1,3", "--skip-existing")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("2 sheet(s)", r.stdout)  # only the two hair 3 sheets are new
+
+    def test_hair_colour_sheets_use_the_palette(self):
+        r = self.run_tool("--sex", "m", "--hair", "1,3", "--hair-colors", "0,2")
+        self.assertEqual(r.returncode, 1, r.stderr)  # hair 3 has no colour 2 palette
+        self.assertIn("colour 2", r.stderr)
+        names = sorted(p.name for p in (self.tmp / "out").iterdir() if p.suffix == ".png")
+        self.assertEqual(names, ["job0_m_hair1.png", "job0_m_hair1_c2.png", "job0_m_hair3.png"])
+        meta = json.loads((self.tmp / "out" / "job0_m_hair1_c2.json").read_bytes().decode("utf-8"))
+        self.assertEqual(meta["hair_color"], 2)
+        self.assertIn("머리1_남_2.pal", meta["source"]["palette"])
+
+        def pixels(name):
+            w, h, rgba = decode_png((self.tmp / "out" / name).read_bytes())
+            return {tuple(rgba[i:i + 3]) for i in range(0, len(rgba), 4) if rgba[i + 3]}
+        self.assertIn(YELLOW, pixels("job0_m_hair1_c2.png"))
+        self.assertNotIn(BLUE, pixels("job0_m_hair1_c2.png"))
+        self.assertIn(BLUE, pixels("job0_m_hair1.png"))
+        self.assertNotIn(YELLOW, pixels("job0_m_hair1.png"))
 
     def test_unknown_job_needs_body(self):
         r = self.run_tool("--job", "9999")

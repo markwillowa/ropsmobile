@@ -7,7 +7,7 @@ signal back_requested()
 ## sex: 0 = female, 1 = male (rAthena SEX_FEMALE / SEX_MALE).
 signal create_character_requested(slot: int, char_name: String, hair_style: int, hair_color: int, sex: int)
 
-const SLOTS_PER_PAGE := 6
+const SLOTS_PER_PAGE := 3
 const HAIR_STYLE_MIN := 1
 const HAIR_STYLE_MAX := 23
 const HAIR_COLOR_MIN := 0
@@ -21,6 +21,8 @@ var _max_slots: int = 9
 var _current_page: int = 0
 var _selected_slot: int = -1
 var _slot_buttons: Array[Button] = []
+var _slot_previews: Array[SpritePreview] = []
+var _slot_labels: Array[Label] = []
 
 # Create-character dialog (built in code so the .tscn stays untouched)
 var _create_overlay: Control
@@ -119,13 +121,18 @@ func _build_preview() -> void:
 func _prefetch_characters() -> void:
 	for slot in _chars_by_slot:
 		var ch: Dictionary = _chars_by_slot[slot]
-		SpriteSheet.request_download(SpriteSheet.player_stem(int(ch.get("job", 0)), _char_sex(ch), int(ch.get("head", 1))))
+		SpriteSheet.request_download(SpriteSheet.player_stem(int(ch.get("job", 0)), _char_sex(ch), int(ch.get("head", 1)), _char_hair_color(ch)))
 
 
 func _prefetch_create_neighbours() -> void:
 	for h in [_create_hair_style - 1, _create_hair_style + 1]:
 		if h >= HAIR_STYLE_MIN and h <= HAIR_STYLE_MAX:
-			SpriteSheet.request_download(SpriteSheet.player_stem(0, _create_sex, h))
+			SpriteSheet.request_download(SpriteSheet.player_stem(0, _create_sex, h, _create_hair_color))
+
+
+## Hair colour (palette) of a character: headpalette from the character list.
+func _char_hair_color(ch: Dictionary) -> int:
+	return maxi(int(ch.get("headpalette", ch.get("hair_color", 0))), 0)
 
 
 func _char_sex(ch: Dictionary) -> int:
@@ -133,39 +140,69 @@ func _char_sex(ch: Dictionary) -> int:
 	return s if s >= 0 else account_sex
 
 
+## Three character cards side by side, each with the character's sprite above its details.
 func _create_slot_buttons() -> void:
+	slot_grid.columns = SLOTS_PER_PAGE
+	slot_grid.add_theme_constant_override("h_separation", 12)
 	for i in range(SLOTS_PER_PAGE):
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(142, 124)
+		btn.custom_minimum_size = Vector2(176, 262)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.pressed.connect(_on_grid_slot_tapped.bind(i))
 		slot_grid.add_child(btn)
 		_slot_buttons.append(btn)
+		var box := VBoxContainer.new()
+		box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(box)
+		var pv := SpritePreview.new()
+		pv.turn_on_tap = false
+		pv.custom_minimum_size = Vector2(0, 150)
+		pv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(pv)
+		_slot_previews.append(pv)
+		var lbl := Label.new()
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(lbl)
+		_slot_labels.append(lbl)
 
 
+func _total_pages() -> int:
+	return maxi(int(ceil(float(_max_slots) / float(SLOTS_PER_PAGE))), 1)
+
+
+## Previous / Next go round: after the last page comes the first, and before the first the last.
 func _change_page(delta: int) -> void:
-	var total_pages := maxi(int(ceil(float(_max_slots) / float(SLOTS_PER_PAGE))), 1)
-	_current_page = clampi(_current_page + delta, 0, total_pages - 1)
+	_current_page = posmod(_current_page + delta, _total_pages())
 	_refresh_page()
 
 
 func _refresh_page() -> void:
-	var total_pages := maxi(int(ceil(float(_max_slots) / float(SLOTS_PER_PAGE))), 1)
+	var total_pages := _total_pages()
+	_current_page = posmod(_current_page, total_pages)
 	page_label.text = "Page %d / %d" % [_current_page + 1, total_pages]
-	prev_page_btn.disabled = _current_page <= 0
-	next_page_btn.disabled = _current_page >= total_pages - 1
+	prev_page_btn.disabled = total_pages <= 1
+	next_page_btn.disabled = total_pages <= 1
 
 	for i in range(_slot_buttons.size()):
 		var slot_idx := _current_page * SLOTS_PER_PAGE + i
 		var btn := _slot_buttons[i]
+		var pv := _slot_previews[i]
+		var lbl := _slot_labels[i]
+		btn.text = ""
 		if slot_idx >= _max_slots:
 			btn.visible = false
+			pv.clear_look()
 			continue
 		btn.visible = true
 		var is_selected := (slot_idx == _selected_slot)
 		if _chars_by_slot.has(slot_idx):
 			var ch: Dictionary = _chars_by_slot[slot_idx]
-			btn.text = "#%d\n%s\n%s\nBase %d / Job %d" % [
-				slot_idx + 1,
+			pv.set_look(int(ch.get("job", 0)), _char_sex(ch), int(ch.get("head", 1)), _char_hair_color(ch))
+			lbl.text = "%s\n%s\nBase %d / Job %d" % [
 				str(ch.get("name", "Adventurer")),
 				JobCatalog.job_name(int(ch.get("job", 0))),
 				int(ch.get("base_level", 1)),
@@ -173,14 +210,17 @@ func _refresh_page() -> void:
 			]
 			if is_selected:
 				RopsTheme.style_primary_button(btn, 8)
+				lbl.add_theme_color_override("font_color", RopsTheme.COL_GOLD_BRIGHT)
 			else:
 				RopsTheme.style_secondary_button(btn, 8)
+				lbl.add_theme_color_override("font_color", RopsTheme.COL_INK_DARK)
 		else:
-			btn.text = "#%d\n\n+\nCreate New" % (slot_idx + 1)
+			pv.clear_look()
+			lbl.text = "Slot %d\n+\nCreate New" % (slot_idx + 1)
 			var empty_sb := RopsTheme.make_panel_style(Color(0.90, 0.87, 0.80, 0.90), Color(0.68, 0.63, 0.52), 8, 2 if is_selected else 1)
 			empty_sb.shadow_size = 0
 			btn.add_theme_stylebox_override("normal", empty_sb)
-			btn.add_theme_color_override("font_color", RopsTheme.COL_INK_MUTED)
+			lbl.add_theme_color_override("font_color", RopsTheme.COL_INK_MUTED)
 
 
 func _on_grid_slot_tapped(local_idx: int) -> void:
@@ -221,7 +261,7 @@ func _refresh_details() -> void:
 
 	var ch: Dictionary = _chars_by_slot[_selected_slot]
 	var stats: Dictionary = ch.get("stats", {})
-	_preview.set_look(int(ch.get("job", 0)), _char_sex(ch), int(ch.get("head", 1)))
+	_preview.set_look(int(ch.get("job", 0)), _char_sex(ch), int(ch.get("head", 1)), _char_hair_color(ch))
 	val_name.text = str(ch.get("name", ""))
 	val_job.text = JobCatalog.job_name(int(ch.get("job", 0)))
 	val_level.text = "Base %d / Job %d" % [int(ch.get("base_level", 1)), int(ch.get("job_level", 1))]
@@ -312,7 +352,7 @@ func _set_create_sex(sex: int) -> void:
 
 
 func _refresh_create_dialog() -> void:
-	_create_preview.set_look(0, _create_sex, _create_hair_style)
+	_create_preview.set_look(0, _create_sex, _create_hair_style, _create_hair_color)
 	_prefetch_create_neighbours()
 	_create_style_label.text = "Style %d" % _create_hair_style
 	_create_color_label.text = "Color %d" % _create_hair_color
@@ -342,7 +382,7 @@ func _build_create_dialog() -> void:
 	_create_overlay.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(680, 0)
+	panel.custom_minimum_size = Vector2(860, 0)
 	RopsTheme.style_parchment_panel(panel)
 	center.add_child(panel)
 
@@ -351,39 +391,38 @@ func _build_create_dialog() -> void:
 		margin.add_theme_constant_override("margin_" + side, 22)
 	panel.add_child(margin)
 
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 18)
-	margin.add_child(row)
-
-	# New Novice with the chosen sex and hair (hair colour palettes are not drawn yet).
-	_create_preview = SpritePreview.new()
-	_create_preview.name = "CreatePreview"
-	_create_preview.custom_minimum_size = Vector2(190, 260)
-	_create_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	row.add_child(_create_preview)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(vbox)
+	var main := VBoxContainer.new()
+	main.add_theme_constant_override("separation", 12)
+	margin.add_child(main)
 
 	_create_title = Label.new()
 	_create_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_create_title.add_theme_font_override("font", RopsTheme.serif_font())
 	_create_title.add_theme_font_size_override("font_size", 22)
 	_create_title.add_theme_color_override("font_color", RopsTheme.COL_INK_DARK)
-	vbox.add_child(_create_title)
+	main.add_child(_create_title)
 
-	vbox.add_child(_make_field_label("Name"))
+	# Three columns: name and sex | the character, in the middle | hair style and colour.
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 22)
+	main.add_child(row)
+
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override("separation", 10)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(left)
+
+	left.add_child(_make_field_label("Name"))
 	_create_name = LineEdit.new()
 	_create_name.placeholder_text = "4-23 characters"
 	_create_name.max_length = NAME_MAX_BYTES
 	_create_name.custom_minimum_size = Vector2(0, 48)
 	RopsTheme.style_parchment_input(_create_name)
 	_create_name.text_submitted.connect(func(_t: String): _on_create_confirm())
-	vbox.add_child(_create_name)
+	left.add_child(_create_name)
 
-	vbox.add_child(_make_field_label("Sex"))
+	left.add_child(_make_field_label("Sex"))
 	var sex_row := HBoxContainer.new()
 	sex_row.add_theme_constant_override("separation", 10)
 	_create_male_btn = _make_dialog_button("Male", sex_row)
@@ -392,28 +431,53 @@ func _build_create_dialog() -> void:
 	_create_female_btn = _make_dialog_button("Female", sex_row)
 	_create_female_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_create_female_btn.pressed.connect(_set_create_sex.bind(0))
-	vbox.add_child(sex_row)
+	left.add_child(sex_row)
 
-	vbox.add_child(_make_field_label("Hair"))
-	_create_style_label = _make_stepper_row(vbox, _step_hair_style)
-	_create_color_label = _make_stepper_row(vbox, _step_hair_color)
+	# The new Novice, centred. Shows "Downloading sprite..." until the exact look is on the device.
+	_create_preview = SpritePreview.new()
+	_create_preview.name = "CreatePreview"
+	_create_preview.custom_minimum_size = Vector2(220, 280)
+	row.add_child(_create_preview)
+
+	var right := VBoxContainer.new()
+	right.add_theme_constant_override("separation", 10)
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(right)
+
+	right.add_child(_make_field_label("Hair style"))
+	_create_style_label = _make_stepper_row(right, _step_hair_style)
+	right.add_child(_make_field_label("Hair colour"))
+	_create_color_label = _make_stepper_row(right, _step_hair_color)
+
+	# The server sets every stat to 1 on creation (PACKETVER 2015+ sends no stats) and gives
+	# start_status_points (48 by default) to spend in game; there is nothing to pick here.
+	var stat_note := Label.new()
+	stat_note.text = "Every stat starts at 1. You get status points to spend (48 on a default server) in Menu > Status once you enter the game."
+	stat_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stat_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stat_note.add_theme_font_size_override("font_size", 13)
+	stat_note.add_theme_color_override("font_color", RopsTheme.COL_INK_MUTED)
+	main.add_child(stat_note)
 
 	_create_status = Label.new()
+	_create_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_create_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_create_status.add_theme_color_override("font_color", RopsTheme.COL_PRIMARY_BTN)
-	vbox.add_child(_create_status)
+	main.add_child(_create_status)
 
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 10)
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	var cancel_btn := _make_dialog_button("Cancel", btn_row)
-	cancel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cancel_btn.custom_minimum_size = Vector2(200, 48)
 	RopsTheme.style_secondary_button(cancel_btn, 6)
 	cancel_btn.pressed.connect(close_create_dialog)
 	_create_confirm_btn = _make_dialog_button("Create", btn_row)
-	_create_confirm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_create_confirm_btn.custom_minimum_size = Vector2(200, 48)
 	RopsTheme.style_primary_button(_create_confirm_btn, 6)
 	_create_confirm_btn.pressed.connect(_on_create_confirm)
-	vbox.add_child(btn_row)
+	main.add_child(btn_row)
 
 
 func _make_field_label(text: String) -> Label:

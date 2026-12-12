@@ -16,7 +16,8 @@ const HINT_DOWNLOADING := "Downloading sprite..."
 @export var turn_on_tap: bool = true
 
 var _sheet: SpriteSheet = null
-var _look := Vector3i(-1, -1, -1) # job, sex, hair
+var _look := Vector4i(-1, -1, -1, -1) # job, sex, hair, hair colour
+var _waiting_exact := false # the exact sheet is downloading: show "Downloading", not a stand-in
 var _anim_time: float = 0.0
 var _frame_index: int = 0
 # Bumped on every look change. A download that lands re-resolves only the current look, so a
@@ -32,26 +33,41 @@ func _ready() -> void:
 		custom_minimum_size = Vector2(140, 170)
 
 
-## Shows the sprite for a look. sex: 1 = male, 0 = female. Returns true when a sheet exists.
-func set_look(job: int, sex: int, hair: int) -> bool:
-	var look := Vector3i(job, sex, hair)
+## Shows the sprite for a look. sex: 1 = male, 0 = female. Returns true when a sheet is shown.
+## While the exact sheet for the look is downloading it shows "Downloading sprite..." rather than
+## a sheet with the wrong hair; when the server has no such sheet it falls back as SpriteSheet does.
+func set_look(job: int, sex: int, hair: int, hair_color: int = 0) -> bool:
+	var look := Vector4i(job, sex, hair, hair_color)
 	if look != _look:
 		_look = look
 		_generation += 1
-		_watched = SpriteSheet.player_wanted_stems(job, sex, hair)
+		_watched = SpriteSheet.player_wanted_stems(job, sex, hair, hair_color)
 		_connect_cache()
-		_sheet = SpriteSheet.find_player(job, sex, hair)
-		_anim_time = 0.0
-		_frame_index = 0
-		queue_redraw()
+		_resolve()
 	return _sheet != null
 
 
 func clear_look() -> void:
-	_look = Vector3i(-1, -1, -1)
+	_look = Vector4i(-1, -1, -1, -1)
 	_generation += 1
 	_watched.clear()
+	_waiting_exact = false
 	_sheet = null
+	queue_redraw()
+
+
+func _resolve() -> void:
+	var exact := SpriteSheet.player_stem(_look.x, _look.y, _look.z, _look.w)
+	var status := SpriteSheet.request_download(exact)
+	var sheet := SpriteSheet.load_stem(exact)
+	_waiting_exact = sheet == null and status == AssetCache.Status.PENDING
+	if sheet == null and not _waiting_exact:
+		sheet = SpriteSheet.find_player(_look.x, _look.y, _look.z, _look.w)
+	var changed := sheet != _sheet
+	_sheet = null if _waiting_exact else sheet
+	if changed:
+		_anim_time = 0.0
+		_frame_index = 0
 	queue_redraw()
 
 
@@ -68,26 +84,19 @@ func _on_sprite_ready(sheet_stem: String) -> void:
 	if _look.x < 0 or not _watched.has(sheet_stem):
 		return
 	var generation := _generation
-	var sheet := SpriteSheet.find_player(_look.x, _look.y, _look.z)
-	if generation != _generation:
-		return
-	if sheet != _sheet:
-		_sheet = sheet
-		_frame_index = 0
-		print("[SpritePreview] Character preview refreshed: %s" % (sheet.stem if sheet != null else "none"))
-	queue_redraw()
+	var before := _sheet
+	_resolve()
+	if generation == _generation and _sheet != before and _sheet != null:
+		print("[SpritePreview] Character preview refreshed: %s" % _sheet.stem)
 
 
 func _on_sprite_failed(sheet_stem: String, _reason: String) -> void:
-	if _watched.has(sheet_stem):
-		queue_redraw() # the hint changes from "Downloading" to "No sprite sheet yet"
+	if _look.x >= 0 and _watched.has(sheet_stem):
+		_resolve() # the exact sheet is not coming: show the fallback, or "No sprite sheet yet"
 
 
-func _is_downloading() -> bool:
-	for w in _watched:
-		if SpriteSheet.is_downloading(w):
-			return true
-	return false
+func is_downloading() -> bool:
+	return _waiting_exact
 
 
 func has_sheet() -> bool:
@@ -124,7 +133,7 @@ func _draw() -> void:
 	if _sheet == null:
 		var font := get_theme_default_font()
 		var fs := get_theme_default_font_size()
-		var hint := HINT_DOWNLOADING if _is_downloading() else HINT_NO_SHEET
+		var hint := HINT_DOWNLOADING if _waiting_exact else HINT_NO_SHEET
 		draw_multiline_string(font, Vector2(0, size.y * 0.5 - fs), hint, HORIZONTAL_ALIGNMENT_CENTER,
 			size.x, fs, -1, Color(0.45, 0.40, 0.33, 0.9))
 		return

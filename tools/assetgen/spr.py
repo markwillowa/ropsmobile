@@ -64,7 +64,9 @@ def _rle_decode(data: bytes, size: int) -> bytes:
     return bytes(out[:size])
 
 
-def parse_spr(data: bytes) -> Sprite:
+def parse_spr(data: bytes, palette_override: bytes | None = None) -> Sprite:
+    """palette_override: a 1024-byte RO .pal (256 x R, G, B, unused) drawn instead of the
+    sprite's own palette, e.g. a hair colour from data\\palette\\머리\\."""
     if len(data) < 6 or data[:2] != b"SP":
         raise SprError("not an SPR file (missing 'SP')")
     version = data[3] + data[2] / 10.0
@@ -81,6 +83,11 @@ def parse_spr(data: bytes) -> Sprite:
         if len(data) < 1024:
             raise SprError("file too short for a palette")
         pal = data[-1024:]
+        palette = [(pal[i * 4], pal[i * 4 + 1], pal[i * 4 + 2]) for i in range(256)]
+    if palette_override is not None:
+        if len(palette_override) < 1024:
+            raise SprError("palette file too short (need 1024 bytes)")
+        pal = palette_override[:1024]
         palette = [(pal[i * 4], pal[i * 4 + 1], pal[i * 4 + 2]) for i in range(256)]
     lut = []
     for i, (r, g, b) in enumerate(palette):

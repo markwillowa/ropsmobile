@@ -24,7 +24,7 @@ var port: int = DEFAULT_PORT
 ## "https" for anything over the internet. "http" only for a development server you control.
 var scheme: String = "https"
 var enabled: bool = true
-var max_concurrent: int = 2
+var max_concurrent: int = 4
 var timeout_s: float = 20.0
 var verbose: bool = false
 ## Optional PEM certificate to trust instead of the system CAs (a self-signed test server).

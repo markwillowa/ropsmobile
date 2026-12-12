@@ -145,8 +145,8 @@ def cmd_extract(args) -> int:
     return 1 if failed else 0
 
 
-def _load_part(fs: ClientFS, base: str, is_main: bool) -> Part:
-    spr = parse_spr(fs.read(base + ".spr"))
+def _load_part(fs: ClientFS, base: str, is_main: bool, palette: bytes | None = None) -> Part:
+    spr = parse_spr(fs.read(base + ".spr"), palette)
     act = parse_act(fs.read(base + ".act"))
     return Part(spr, act, is_main)
 
@@ -206,6 +206,10 @@ def cmd_sprite(args) -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     hair_ids = _parse_hair(args.hair)
+    hair_colors = sorted(set(_parse_hair(args.hair_colors) or [0]))
+    if any(c < 0 or c > 255 for c in hair_colors):
+        print("--hair-colors takes ids from 0 to 255 (0 = the sprite's own colour)", file=sys.stderr)
+        return 2
     sexes = [s.strip() for s in args.sex.split(",") if s.strip()]
     for sex in sexes:
         if sex not in SEX_FOLDERS:
@@ -235,26 +239,30 @@ def cmd_sprite(args) -> int:
                     failed += 1
                     continue
                 for hair in heads[sex]:
-                    stem = f"job{job}_{sex}_hair{hair}"
-                    if args.skip_existing and (out_dir / f"{stem}.json").exists() and (out_dir / f"{stem}.png").exists():
-                        continue
-                    head_base = f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}"
-                    try:
-                        head = _load_part(fs, head_base, False)
-                        w, h, rgba, meta = build_sheet(body, head)
-                    except KeyError as exc:
-                        print(f"FAILED hair {hair} ({sex}): {exc.args[0]} not found", file=sys.stderr)
-                        failed += 1
-                        continue
-                    except (SprError, ActError, GrfError, ValueError) as exc:
-                        print(f"FAILED {head_base}: {exc}", file=sys.stderr)
-                        failed += 1
-                        continue
-                    meta.update({"job": job, "sex": sex, "hair": hair,
-                                 "source": {"body": body_base, "head": head_base}})
-                    _write_sheet(out_dir, stem, encode_png(w, h, rgba), meta)
-                    print(f"wrote {stem}.png ({w}x{h}, {meta['frame_count']} frames, cell {meta['cell'][0]}x{meta['cell'][1]})")
-                    written += 1
+                    for color in hair_colors:
+                        # Colour 0 is the head sprite's own palette and keeps the old name.
+                        stem = f"job{job}_{sex}_hair{hair}" + (f"_c{color}" if color else "")
+                        if args.skip_existing and (out_dir / f"{stem}.json").exists() and (out_dir / f"{stem}.png").exists():
+                            continue
+                        head_base = f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}"
+                        pal_path = f"data\\palette\\머리\\머리{hair}_{folder}_{color}.pal" if color else None
+                        try:
+                            palette = fs.read(pal_path) if pal_path else None
+                            head = _load_part(fs, head_base, False, palette)
+                            w, h, rgba, meta = build_sheet(body, head)
+                        except KeyError as exc:
+                            print(f"FAILED hair {hair} ({sex}) colour {color}: {exc.args[0]} not found", file=sys.stderr)
+                            failed += 1
+                            continue
+                        except (SprError, ActError, GrfError, ValueError) as exc:
+                            print(f"FAILED {head_base} colour {color}: {exc}", file=sys.stderr)
+                            failed += 1
+                            continue
+                        meta.update({"job": job, "sex": sex, "hair": hair, "hair_color": color,
+                                     "source": {"body": body_base, "head": head_base, "palette": pal_path}})
+                        _write_sheet(out_dir, stem, encode_png(w, h, rgba), meta)
+                        print(f"wrote {stem}.png ({w}x{h}, {meta['frame_count']} frames, cell {meta['cell'][0]}x{meta['cell'][1]})")
+                        written += 1
     print(f"{written} sheet(s) in {out_dir}" + (f", {failed} failed" if failed else ""))
     if written:
         _refresh_manifest(args, out_dir)
@@ -369,6 +377,9 @@ def main(argv=None) -> int:
     p.add_argument("--sex", default="m,f", help="m, f or m,f")
     p.add_argument("--hair", default="all", help="hair ids: all, 1, 1-5 or 1,4,7")
     p.add_argument("--max-hair", type=int, default=40, help="highest hair id tried with --hair all")
+    p.add_argument("--hair-colors", default="0",
+                   help="hair colour (palette) ids: 0 (the sprite's own, default), 0-8, 1,4. "
+                        "Colour c>0 reads data\\palette\\머리\\머리<hair>_<남|여>_<c>.pal and writes *_c<c> sheets")
     p.add_argument("--skip-existing", action="store_true", help="leave sheets that are already in --out")
     p.add_argument("--no-manifest", action="store_true", help="do not refresh build/manifest.json afterwards")
     sub.add_parser("jobs", help="list job ids and their body sprite names")

@@ -146,10 +146,11 @@ func _on_map_entered(_map_name: String, grid_pos: Vector2i) -> void:
 	if session != null:
 		var job := int(session.player_stats.get("job", 0))
 		var hair := int(session.selected_character.get("head", 1))
+		var hair_color := int(session.selected_character.get("headpalette", 0))
 		var sex := int(session.selected_character.get("sex", -1))
 		if sex < 0:
 			sex = session.sex # older packets carry no per-character sex; use the account's
-		if not player_actor.apply_look(job, sex, hair):
+		if not player_actor.apply_look(job, sex, hair, hair_color):
 			var waiting := SpriteSheet.is_downloading(SpriteSheet.player_stem(job, sex, hair))
 			print("SpriteActor: no RO sprite sheet for job %d, sex %d, hair %d; using the placeholder%s"
 				% [job, sex, hair, " until the download finishes" if waiting else ""])
@@ -216,7 +217,7 @@ func _apply_unit_look(actor: SpriteActor, unit: Dictionary) -> void:
 	var job := int(unit.get("job", 0))
 	var object_type := int(unit.get("object_type", -1))
 	if object_type in PLAYER_LOOK_TYPES:
-		if not actor.apply_look(job, int(unit.get("sex", 0)), int(unit.get("head", 1))):
+		if not actor.apply_look(job, int(unit.get("sex", 0)), int(unit.get("head", 1)), maxi(int(unit.get("head_palette", 0)), 0)):
 			actor.set_placeholder_tint(Color(0.85, 0.95, 1.0))
 	elif object_type in MOB_LOOK_TYPES:
 		if not actor.apply_mob_look(job):

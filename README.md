@@ -34,7 +34,7 @@ Built from scratch without forking `roBrowserLegacy`, embedding a WebView, or wr
 > `config/local_server.cfg` to match. If they differ from the table, the packet tables in
 > `scripts/protocol/protocol_profile.gd` must be checked again for that version.
 
-**What has been verified so far:** the headless test suite passes (300 tests, Godot 4.3 on macOS,
+**What has been verified so far:** the headless test suite passes (311 tests, Godot 4.3 on macOS,
 2026-12-12), as do the asset pipeline's Python tests. APK export from this revision, a live server connection
 and the physical-device checklist (section 9) have **not** been confirmed yet. Update this line as each one
 passes.
@@ -179,11 +179,11 @@ selects a character.
 
 ## 3. Configure the client endpoint
 
-Two ways, both private-network only:
+The server address comes **only** from `config/local_server.cfg`, baked into the APK. The login screen has no
+server setting (removed 2026-12-12; addresses saved by older builds are ignored), and the status messages never
+show the address or port. The login screen remembers only the username, if "Remember" is ticked.
 
-1. **In the app:** on the login screen open **Settings** and enter the PC's LAN IP and port `6900`.
-   This is saved on the phone (host, port and username only; passwords are never saved).
-2. **Baked into the APK:** copy the template to `config/local_server.cfg` and edit the copy, on the machine
+1. **Baked into the APK:** copy the template to `config/local_server.cfg` and edit the copy, on the machine
    that exports the APK:
 
    ```powershell
@@ -559,6 +559,7 @@ python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprite
 | `--sex m,f` | both | `m`, `f` or `m,f` |
 | `--hair all` | every head found (1 to `--max-hair`, default 40) | `1`, `1-5` or `1,4,7`. Fewer hair styles = far fewer sheets. |
 | `--skip-existing` | off | leaves sheets already in `--out`, so an interrupted run carries on |
+| `--hair-colors 0` | 0 (own colour) | hair colour palettes: `1-8`, `0-8` or `1,4`; colour c > 0 writes `..._c<c>` sheets (see "Hair colours" below) |
 | `--body NAME` | from the table | Korean body sprite name for a job id not in the table (one `--job` only), e.g. `--job 4050 --body 이름` |
 
 `python3 tools/assetgen/assetgen.py jobs` prints the table the tool uses. Each sheet prints
@@ -611,12 +612,30 @@ sheets and a large APK. Build the jobs you need, or limit `--hair`.
 
 **Where the app shows them:**
 - **In the world:** your character and other players.
-- **Character select:** the selected character stands above its details. Tap it to turn it around.
-- **Create Character:** a Novice with the chosen sex and hair style. It updates as you change them.
+- **Character select:** three character cards at a time, each with its sprite, and the selected character
+  larger beside its details (tap it to turn it around). Previous/Next go round: after the last page comes the first.
+- **Create Character:** name and sex on the left, the Novice in the middle, hair style and colour on the right.
+  It updates on every tap; while the exact sheet for that look is still downloading it says "Downloading sprite...".
+  Stats can't be chosen here: from PACKETVER 2015 the client sends none, rAthena sets every stat to 1 and gives
+  `start_status_points` (48 by default, `conf/char_athena.conf`) to spend in **Menu > Status** in game.
 
-If a character has no sheet, the app falls back to the Novice sheet with the same hair, then any hair. If none
-exists, the screens show "No sprite sheet yet" and the world shows the plain stand-in figure. Hair colours
-(palettes) aren't drawn yet: every hair colour shows the default.
+If a character has no sheet, the app falls back to the same job in the default hair colour, then the Novice with
+that hair, then any hair. If none exists, the screens show "No sprite sheet yet" and the world shows the plain
+stand-in figure.
+
+**Hair colours.** RO draws hair colours with palette files (`data\palette\머리\머리<hair>_<남|여>_<colour>.pal`).
+`--hair-colors` builds one sheet per colour with that palette, named `job<id>_<m|f>_hair<n>_c<colour>`
+(colour 0 is the sprite's own palette and keeps the plain name). The app picks the sheet from the character's
+hair colour (`headpalette` in the character list, `head_palette` for other players). Build the Novice colours so
+Create Character shows them (about 640 more sheets for 40 hair styles):
+
+```powershell
+python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites --job 0 --hair-colors 1-8 --skip-existing
+```
+
+A colour whose palette file is not in the client prints `FAILED hair <n> (<sex>) colour <c>: ... not found`; the
+others carry on. Other jobs can be built the same way (`--job 1-6 --hair-colors 1-8`), at about 8 times the
+sheets. Without a colour sheet the app shows that character in the default colour.
 
 ### 10.5 Monster sprites
 
@@ -1049,9 +1068,10 @@ In `config/local_server.cfg` (copied from `config/local_server.example.cfg`, inc
 host = ""            ; empty = the game server the player logs in to; set the certificate's DNS name for HTTPS
 port = 7338
 scheme = "https"     ; "http" only for a development server you control
+preload = "all"      ; download every missing or changed sheet before the login screen; "none" = on demand
 enabled = true
-max_cache_mb = 256   ; least recently used sheets that are not on screen are removed above this
-max_concurrent = 2
+max_cache_mb = 0     ; 0 = no limit (needed with preload = "all"); otherwise LRU sheets are removed above it
+max_concurrent = 4
 timeout_s = 20
 verbose = false      ; true logs every download
 ```
@@ -1062,8 +1082,20 @@ BAD_CERTIFICATE`), and the app logs a warning saying so. Set `host` to the certi
 the domain instead of the IP. The same file works in the editor,
 desktop builds and the APK.
 
-**In the app:** `Main` creates `ResourceClient` and `AssetCache`. Nothing is downloaded at start-up. When a
-screen needs a sheet:
+**Before the login screen** (`preload = "all"`, the default) the app shows **Downloading game data** with a
+progress bar, the percentage, MB and the number of files, and downloads every sheet in `/sprites/manifest.json`
+that is not on the phone yet or has changed. The first launch fetches everything: on 2026-12-12 that was 1,920
+sheets, about 506 MB, so it takes a while and uses mobile data; a Wi-Fi connection is better. Later launches only
+fetch what changed on the server (a few seconds when nothing did). If the server can't be reached or some files
+fail, the panel offers **Retry** or **Continue** (play with what is already on the phone); an interrupted
+download carries on where it stopped next time.
+
+**Before Character Select and before entering a map** the same panel appears, with a percentage, only if a
+sheet those screens need is still missing (for example a sheet added to the server since the app started).
+A small **Downloading sprites (N)...** badge at the top of the screen shows any download running in the
+background, such as a monster's sheet the first time it appears.
+
+**On demand** (`preload = "none"`, and for anything the full download missed), when a screen needs a sheet:
 
 1. `SpriteSheet.find_player` / `find_mob` asks `AssetCache` for the exact sheet (and the Novice sheet with the
    same hair).
@@ -1075,14 +1107,15 @@ screen needs a sheet:
    the new sheet. Each listens only for the sheets of its current look, so a slow download for a hair style
    the player already clicked past cannot replace the newer choice.
 
-At most 2 downloads run at once, each file is fetched once however many actors want it, failures are retried
+At most 4 downloads run at once, each file is fetched once however many actors want it, failures are retried
 after 1, 3 and 8 s (not for 404), and a sheet that failed is tried again after a minute, never blocked for good.
 Downloads run on HTTPRequest threads, so walking and the game connection keep going. Character select
 prefetches the listed characters' sheets, and Create Character prefetches the hair styles next to the one shown.
 Sheets of a map's units are released from memory when you leave the map.
 
 **Offline:** sheets already in `user://sprites/` keep working when the resource server cannot be reached. They
-stay after the app restarts. They are removed only when the app is uninstalled or the cache limit is reached.
+stay after the app restarts. They are removed only when the app is uninstalled, or when a `max_cache_mb` limit
+is set and reached.
 
 ### 12.7 Android
 
@@ -1106,6 +1139,7 @@ stay after the app restarts. They are removed only when the app is uninstalled o
 | `start.ps1`: `Resource server did not start (exit code N)` | The reason is in the log lines printed just above it. |
 | `/health` works on the server but not from your PC | Windows Firewall rule or security group (12.5). Test from your PC: `Test-NetConnection assets.example.com -Port 7338`. |
 | Godot: `[ResourceClient] ... TLS handshake failed` | The certificate is self-signed or issued for another name than `[resources] host`. |
+| Logged out after a minute on Character Select / Create Character | Fixed 2026-12-12. rAthena closes a connection that sends nothing for `stall_time` (60 s, `conf/packet_athena.conf`); the app only sent keep-alives in game. It now sends the char server's `0x0187` and the login server's `0x0200` every 12 s too, and waits up to 10 s (was 4 s) for the server after the app comes back from the background. |
 | Phone shows "Downloading sprite..." then "No sprite sheet yet", and the server log shows `TLS handshake failed from <phone IP>: ... BAD_CERTIFICATE` | The app connects by IP address. Set `[resources] host` to the domain in `config/local_server.cfg` on the machine that exports the APK (section 3) and export again, or log in with the domain. |
 | Godot: `[ResourceClient] ... connection refused or server unavailable` / `timed out` | Server not running or port blocked. The app keeps using sheets already on the phone. |
 | Godot: `[AssetCache] ...: invalid checksum` | The file changed after the manifest was written. Run `assetgen.py manifest --dir build`. |

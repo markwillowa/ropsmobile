@@ -41,7 +41,7 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="WindowPanel" type="PanelContainer" parent="CenterContainer"]
-custom_minimum_size = Vector2(820, 440)
+custom_minimum_size = Vector2(1100, 500)
 layout_mode = 2
 
 [node name="VBox" type="VBoxContainer" parent="CenterContainer/WindowPanel"]

@@ -48,6 +48,7 @@ func _init() -> void:
 	_test_unit_packets()
 	_test_sprite_sheet_validation()
 	_test_asset_cache()
+	_test_asset_cache_preload()
 	# Scene tests need the tree running (nodes added in _init get no _ready), so they run
 	# on the first frame and then print the summary.
 	process_frame.connect(_run_scene_tests, CONNECT_ONE_SHOT)
@@ -1067,6 +1068,9 @@ func _test_sprite_sheet_validation() -> void:
 	_assert_eq(clean["idle"]["dirs"][0], [0, 1], "Out-of-range and non-numeric frames dropped at load")
 	_assert_eq(SpriteSheet.player_stem(7, 1, 3), "job7_m_hair3", "Player stem")
 	_assert_eq(SpriteSheet.player_wanted_stems(7, 0, 3), ["job7_f_hair3", "job0_f_hair3"], "Wanted stems: exact, then Novice")
+	_assert_eq(SpriteSheet.player_stem(0, 1, 2, 5), "job0_m_hair2_c5", "Hair colour adds _c<colour>")
+	_assert_eq(SpriteSheet.player_wanted_stems(7, 1, 2, 5),
+		["job7_m_hair2_c5", "job7_m_hair2", "job0_m_hair2_c5", "job0_m_hair2"], "Wanted stems with a hair colour")
 	_assert(SpriteSheet.load_stem("job9990_m_hair1") == null, "Unknown sheet is a miss")
 	_assert(SpriteSheet._missing.has("job9990_m_hair1"), "Miss remembered for a while")
 	SpriteSheet.invalidate("job9990_m_hair1")
@@ -1154,13 +1158,58 @@ func _test_asset_cache() -> void:
 	preview.set_look(9991, 1, 1)
 	preview.set_look(9992, 0, 2)
 	preview._on_sprite_ready(stem)
-	_assert_eq(preview._look, Vector3i(9992, 0, 2), "Late download for an old look ignored")
+	_assert_eq(preview._look, Vector4i(9992, 0, 2, 0), "Late download for an old look ignored")
 	_assert(preview._sheet == null or preview._sheet.stem != stem, "Old look's sheet not shown for the new look")
 	preview.free()
 
 	cache.forget(stem)
 	cache.forget(half)
 	AssetCache.instance = prev_instance
+	cache.free()
+
+
+func _test_asset_cache_preload() -> void:
+	var good := "job9994_m_hair1"
+	var bad := "job9995_m_hair1"
+	var red := _fixture_sheet(Color.RED)
+	var client := FakeResourceClient.new()
+	var cache := AssetCache.new()
+	cache.client = client
+	cache.setup_storage()
+	cache.forget(good)
+	cache.forget(bad)
+	var manifest := {"schema_version": 1, "resources": {
+		"sprites/" + good: _manifest_entry(good, red, "v1"),
+		"sprites/" + bad: _manifest_entry(bad, red, "v1")}}
+	client.files["sprites/manifest.json"] = JSON.stringify(manifest).to_utf8_buffer()
+	for st in [good, bad]:
+		client.files["sprites/%s.png" % st] = red["png"]
+		client.files["sprites/%s.json" % st] = red["json"]
+	client.files["sprites/%s.png" % bad] = PackedByteArray([1, 2, 3]) # corrupt
+	var progress: Array = []
+	cache.preload_progress.connect(func(db, tb, df, tf): progress.append([db, tb, df, tf]))
+
+	cache.preload_all()
+	_assert(cache.preload_running, "Preload waits for the manifest")
+	client.flush()
+	_assert(not cache.preload_running, "Preload finished")
+	_assert_eq(cache.preload_failed_count, 1, "Preload counts the corrupt sheet as failed")
+	_assert(cache.has_local(good) and not cache.has_local(bad), "Preload kept the good sheet only")
+	_assert(progress.size() >= 2, "Preload reported progress")
+	if not progress.is_empty():
+		var last: Array = progress[progress.size() - 1]
+		_assert_eq([last[0] == last[1], last[2], last[3]], [true, 2, 2], "Preload progress reaches 100%")
+
+	# Second run (next launch): only the missing sheet is fetched again.
+	client.files["sprites/%s.png" % bad] = red["png"]
+	cache.preload_all()
+	client.flush()
+	_assert_eq(cache.preload_failed_count, 0, "Second preload succeeds")
+	_assert_eq(int(client.fetch_count.get("sprites/%s.png" % good, 0)), 1, "Current sheet not downloaded twice")
+	_assert(cache.has_local(bad), "Previously failed sheet downloaded on the next run")
+
+	cache.forget(good)
+	cache.forget(bad)
 	cache.free()
 
 

@@ -14,6 +14,10 @@ extends Node
 signal sprite_ready(stem: String)
 signal sprite_failed(stem: String, reason: String)
 signal manifest_loaded(count: int)
+## Full download (preload_all): bytes and files done so far out of the total still missing.
+signal preload_progress(done_bytes: int, total_bytes: int, done_files: int, total_files: int)
+## failed = sheets that could not be downloaded; -1 with a reason when the server was unreachable.
+signal preload_finished(failed: int, reason: String)
 
 enum Status { READY, PENDING, MISSING }
 enum ManifestState { NONE, LOADING, READY, FAILED }
@@ -32,8 +36,9 @@ static var instance: AssetCache = null
 
 ## Anything with fetch(rel_path, dest_path, callback) and is_enabled() (ResourceClient, or a fake in tests).
 var client: Object = null
-## Mobile default; least recently used sheets that are not on screen are removed above it.
-var max_cache_bytes: int = 256 * 1024 * 1024
+## Least recently used sheets that are not on screen are removed above this. 0 = no limit
+## (the default, since the app downloads every sheet before the login screen).
+var max_cache_bytes: int = 0
 var verbose: bool = false
 
 var _manifest: Dictionary = {}       # "sprites/<stem>" -> entry
@@ -43,6 +48,18 @@ var _index: Dictionary = {}          # stem -> {version, bytes, used}
 var _pending: Dictionary = {}        # stem -> true while downloading
 var _waiting: Dictionary = {}        # stem -> true until the manifest arrives
 var _failed: Dictionary = {}         # stem -> Time.get_ticks_msec() of the failure
+var _index_dirty := false
+var _index_flush_in := 0.0
+
+# preload_all state
+var preload_running := false
+var preload_failed_count := 0
+var _preload: Dictionary = {}        # stem -> bytes, still to do
+var _preload_started := false
+var _preload_total_bytes := 0
+var _preload_done_bytes := 0
+var _preload_total_files := 0
+var _preload_done_files := 0
 
 
 func _enter_tree() -> void:
@@ -56,6 +73,112 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	setup_storage()
+
+
+func _process(delta: float) -> void:
+	if _index_dirty:
+		_index_flush_in -= delta
+		if _index_flush_in <= 0.0:
+			flush_index()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_PREDELETE:
+		flush_index()
+
+
+## The index is written at most every 2 s (and when the app pauses or closes), not after every
+## sheet: with thousands of sheets, rewriting it each time would be most of the work.
+func _mark_index_dirty() -> void:
+	if not _index_dirty:
+		_index_dirty = true
+		_index_flush_in = 2.0
+
+
+func flush_index() -> void:
+	if _index_dirty:
+		_index_dirty = false
+		_save_json(INDEX_PATH, _index)
+
+
+## Downloads running now (plus the manifest while it loads). The download badge shows this.
+func active_downloads() -> int:
+	return _pending.size() + (1 if _manifest_state == ManifestState.LOADING else 0)
+
+
+## Downloads every sheet in the server's manifest that is missing or out of date, reporting
+## preload_progress, then preload_finished. Sheets already current are skipped, so after the first
+## run this only fetches what changed on the server. Always re-reads the manifest first.
+func preload_all() -> void:
+	preload_running = true
+	preload_failed_count = 0
+	_preload_started = false
+	_preload.clear()
+	_failed.clear()
+	if not is_enabled():
+		_finish_preload(0, "")
+		return
+	if _manifest_state != ManifestState.LOADING:
+		_manifest_state = ManifestState.NONE
+		_manifest_at_ms = -MANIFEST_MAX_AGE_MS
+		_load_manifest()
+
+
+func _start_preload() -> void:
+	if not preload_running or _preload_started:
+		return
+	_preload_started = true
+	_preload_total_bytes = 0
+	_preload_done_bytes = 0
+	_preload_done_files = 0
+	for key in _manifest:
+		var key_s := str(key)
+		if not key_s.begins_with("sprites/"):
+			continue
+		var stem := key_s.substr(8)
+		var raw_entry = _manifest[key]
+		if typeof(raw_entry) != TYPE_DICTIONARY or not valid_stem(stem):
+			continue
+		var cached = _index.get(stem)
+		if has_local(stem) and typeof(cached) == TYPE_DICTIONARY and str(cached.get("version", "")) == str(raw_entry.get("version", "")):
+			continue
+		var bytes := 0
+		for f in raw_entry.get("files", []):
+			if typeof(f) == TYPE_DICTIONARY:
+				bytes += int(f.get("size", 0))
+		_preload[stem] = maxi(bytes, 1)
+		_preload_total_bytes += maxi(bytes, 1)
+	_preload_total_files = _preload.size()
+	print("[AssetCache] Preload: %d sheet(s), %.1f MB to download" % [_preload_total_files, _preload_total_bytes / 1048576.0])
+	if _preload.is_empty():
+		_finish_preload(0, "")
+		return
+	preload_progress.emit(0, _preload_total_bytes, 0, _preload_total_files)
+	for stem in _preload.keys():
+		var status := request_sprite(stem)
+		if status != Status.PENDING:
+			_preload_step(stem, status == Status.READY)
+
+
+func _preload_step(stem: String, ok: bool) -> void:
+	if not preload_running or not _preload.has(stem):
+		return
+	_preload_done_bytes += int(_preload[stem])
+	_preload.erase(stem)
+	_preload_done_files += 1
+	if not ok:
+		preload_failed_count += 1
+	preload_progress.emit(_preload_done_bytes, _preload_total_bytes, _preload_done_files, _preload_total_files)
+	if _preload.is_empty():
+		_finish_preload(preload_failed_count, "")
+
+
+func _finish_preload(failed: int, reason: String) -> void:
+	preload_running = false
+	preload_failed_count = failed
+	flush_index()
+	# Deferred, so a caller can always `await preload_finished` after calling preload_all().
+	preload_finished.emit.call_deferred(failed, reason)
 
 
 func setup_storage() -> void:
@@ -165,6 +288,8 @@ func _on_manifest_fetched(ok: bool, error: String, _code: int, dest: String) -> 
 		push_warning("[AssetCache] Resource server unavailable or invalid manifest: %s" % (error if not ok else "bad manifest"))
 		if _manifest.is_empty():
 			_manifest_state = ManifestState.FAILED
+			if preload_running:
+				_finish_preload(-1, error if not ok else "invalid manifest")
 			var waiting := _waiting.keys()
 			_waiting.clear()
 			for stem in waiting:
@@ -188,6 +313,8 @@ func _on_manifest_fetched(ok: bool, error: String, _code: int, dest: String) -> 
 			sprite_ready.emit(stem)
 		elif status == Status.MISSING:
 			sprite_failed.emit(stem, "not on the resource server")
+	if preload_running:
+		_start_preload()
 	# Sheets on screen that the server has a newer version of are replaced in the background.
 	for stem in SpriteSheet.loaded_stems():
 		if _index.has(stem) and not _pending.has(stem):
@@ -211,7 +338,8 @@ func _download(stem: String, entry: Dictionary) -> void:
 	if png.is_empty() or meta_file.is_empty():
 		_fail(stem, "manifest entry has no PNG + JSON pair")
 		return
-	print("[AssetCache] %s: %s" % ["Updating" if has_local(stem) else "Cache miss", stem])
+	if verbose or not preload_running:
+		print("[AssetCache] %s: %s" % ["Updating" if has_local(stem) else "Cache miss", stem])
 	_pending[stem] = true
 	var state := {"left": 2, "ok": true, "error": ""}
 	for f in [png, meta_file]:
@@ -240,8 +368,10 @@ func _on_file_fetched(ok: bool, error: String, _code: int, stem: String, entry: 
 	_pending.erase(stem)
 	_failed.erase(stem)
 	SpriteSheet.invalidate(stem)
-	print("[AssetCache] Sprite pair cached: %s" % stem)
+	if verbose or not preload_running:
+		print("[AssetCache] Sprite pair cached: %s" % stem)
 	sprite_ready.emit(stem)
+	_preload_step(stem, true)
 	enforce_limit()
 
 
@@ -250,6 +380,7 @@ func _fail(stem: String, reason: String) -> void:
 	_failed[stem] = Time.get_ticks_msec()
 	push_warning("[AssetCache] %s: %s" % [stem, reason])
 	sprite_failed.emit(stem, reason)
+	_preload_step(stem, false)
 
 
 ## Checks the two files in TMP_DIR against the manifest entry and moves them into CACHE_DIR.
@@ -274,13 +405,13 @@ func verify_and_publish(stem: String, entry: Dictionary) -> String:
 		_remove(png_final)
 		_remove(json_final)
 		_index.erase(stem)
-		_save_json(INDEX_PATH, _index)
+		_mark_index_dirty()
 		return "could not write to the sprite cache"
 	var total := 0
 	for f in entry.get("files", []):
 		total += int((f as Dictionary).get("size", 0))
 	_index[stem] = {"version": str(entry.get("version", "")), "bytes": total, "used": Time.get_unix_time_from_system()}
-	_save_json(INDEX_PATH, _index)
+	_mark_index_dirty()
 	return ""
 
 
@@ -328,6 +459,8 @@ func forget(stem: String) -> void:
 
 ## Removes the least recently used sheets above max_cache_bytes, never one that is loaded.
 func enforce_limit() -> void:
+	if max_cache_bytes <= 0:
+		return
 	var total := 0
 	for stem in _index:
 		total += int(_index[stem].get("bytes", 0))
@@ -346,7 +479,7 @@ func enforce_limit() -> void:
 		_remove("%s/%s.png" % [CACHE_DIR, stem])
 		_index.erase(stem)
 		SpriteSheet.invalidate(stem)
-	_save_json(INDEX_PATH, _index)
+	_mark_index_dirty()
 
 
 static func _remove(path: String) -> void:

@@ -29,25 +29,30 @@ var cell_count: int = 0
 var pixels_per_cell: float = 35.0
 
 
-static func player_stem(job: int, sex: int, hair: int) -> String:
-	return "job%d_%s_hair%d" % [job, "m" if sex == 1 else "f", hair]
+## Sheet name for a look. color is the hair colour (palette) id; 0 is the sprite's own colour
+## and has no suffix (job0_m_hair1), others add _c<color> (job0_m_hair1_c3).
+static func player_stem(job: int, sex: int, hair: int, color: int = 0) -> String:
+	var base := "job%d_%s_hair%d" % [job, "m" if sex == 1 else "f", hair]
+	return base if color <= 0 else "%s_c%d" % [base, color]
 
 
-## The sheets worth downloading for a look: the exact one, then the Novice with that hair.
-static func player_wanted_stems(job: int, sex: int, hair: int) -> Array[String]:
-	var out: Array[String] = [player_stem(job, sex, hair)]
-	if job != 0:
-		out.append(player_stem(0, sex, hair))
+## The sheets worth downloading for a look, best first: the exact one, the same job in the default
+## hair colour, then the Novice with that hair (in that colour, then the default one).
+static func player_wanted_stems(job: int, sex: int, hair: int, color: int = 0) -> Array[String]:
+	var out: Array[String] = []
+	for candidate in [player_stem(job, sex, hair, color), player_stem(job, sex, hair, 0),
+			player_stem(0, sex, hair, color), player_stem(0, sex, hair, 0)]:
+		if not out.has(candidate):
+			out.append(candidate)
 	return out
 
 
-## Player sheet for a look: job<job>_<m|f>_hair<hair>. Falls back to the Novice sheet (job 0)
-## with that hair, then to any hair of that sex. sex: 1 = male, 0 = female. null if none.
-## When the exact sheet is not on the device (or is out of date) it is requested from the
-## resource server, and the fallback is shown until AssetCache.sprite_ready arrives.
-static func find_player(job: int, sex: int, hair: int) -> SpriteSheet:
+## Player sheet for a look, falling back as in player_wanted_stems, then to any hair of that sex.
+## sex: 1 = male, 0 = female. null if none. Missing or out-of-date sheets are requested from the
+## resource server, and the fallback is returned until AssetCache.sprite_ready arrives.
+static func find_player(job: int, sex: int, hair: int, color: int = 0) -> SpriteSheet:
 	var s := "m" if sex == 1 else "f"
-	var wanted := player_wanted_stems(job, sex, hair)
+	var wanted := player_wanted_stems(job, sex, hair, color)
 	for w in wanted:
 		request_download(w)
 	for w in wanted:

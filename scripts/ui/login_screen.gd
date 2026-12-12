@@ -49,8 +49,16 @@ func _ready() -> void:
 	pass_input.secret = true
 	settings_overlay.visible = false
 	server_overlay.visible = false
+	# The server list takes the login card's place (same spot, same width) instead of opening
+	# over it: after logging in the card is hidden and the list is shown where it was.
+	server_panel.get_parent().remove_child(server_panel)
+	$CenterBox.add_child(server_panel)
+	$CenterBox.move_child(server_panel, card_panel.get_index() + 1)
+	server_panel.visible = false
 
-	settings_btn.pressed.connect(_open_settings)
+	# The server address now comes only from config/local_server.cfg (README 3), so there is no
+	# in-app server setting any more.
+	settings_btn.visible = false
 	settings_save_btn.pressed.connect(_save_settings)
 	settings_close_btn.pressed.connect(func(): settings_overlay.visible = false)
 	connect_button.pressed.connect(_on_connect_pressed)
@@ -117,11 +125,15 @@ func show_server_select(servers: Array) -> void:
 
 	_refresh_server_row_highlight()
 	server_ok_btn.disabled = servers.is_empty()
-	server_overlay.visible = true
+	settings_overlay.visible = false
+	card_panel.visible = false
+	server_panel.visible = true
 
 
+## Puts the login card back (server chosen, cancelled, or back to login).
 func hide_server_select() -> void:
-	server_overlay.visible = false
+	server_panel.visible = false
+	card_panel.visible = true
 
 
 func _on_server_row_tapped(idx: int) -> void:
@@ -142,12 +154,12 @@ func _refresh_server_row_highlight() -> void:
 
 
 func _on_server_ok() -> void:
-	server_overlay.visible = false
+	server_ok_btn.disabled = true # one tap only; the next screen replaces this one
 	server_selected.emit(_selected_server_idx)
 
 
 func _on_server_cancel() -> void:
-	server_overlay.visible = false
+	hide_server_select()
 	set_busy(false)
 	server_select_cancelled.emit()
 
@@ -180,8 +192,6 @@ func _on_connect_pressed() -> void:
 
 func _save_prefs() -> void:
 	var cfg := ConfigFile.new()
-	cfg.set_value("endpoint", "host", _host)
-	cfg.set_value("endpoint", "port", _port)
 	var rem := remember_check.button_pressed if remember_check != null else false
 	cfg.set_value("login", "remember_id", rem)
 	cfg.set_value("login", "saved_id", user_input.text.strip_edges() if rem else "")
@@ -192,14 +202,8 @@ func _load_prefs() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(PREFS_PATH) != OK:
 		return
-	var saved_host := str(cfg.get_value("endpoint", "host", ""))
-	var saved_port := int(cfg.get_value("endpoint", "port", 0))
-	# Older builds saved 127.0.0.1, which on a phone is the phone itself and can never
-	# reach the server. Ignore a saved loopback host so the built-in default applies.
-	if not saved_host.is_empty() and not _is_loopback(saved_host):
-		_host = saved_host
-	if saved_port > 0:
-		_port = saved_port
+	# Older builds saved a server address here from the Settings panel. It is ignored now, so
+	# config/local_server.cfg is always what the app connects to.
 	var rem := bool(cfg.get_value("login", "remember_id", false))
 	if remember_check != null:
 		remember_check.button_pressed = rem

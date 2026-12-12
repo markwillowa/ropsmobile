@@ -24,7 +24,8 @@ enum State {
 
 const HOTBAR_SIZE := 6
 const KEEPALIVE_INTERVAL_SEC := 12.0
-const RESUME_PING_TIMEOUT_SEC := 4.0
+# Mobile networks can take a few seconds to wake up after the app comes back to the front.
+const RESUME_PING_TIMEOUT_SEC := 10.0
 
 signal state_changed(new_state: int, status_text: String)
 signal login_failed(message: String)
@@ -186,6 +187,17 @@ func step(delta: float) -> void:
 			if _resume_pong_elapsed >= RESUME_PING_TIMEOUT_SEC:
 				_awaiting_resume_pong = false
 				_enter_reconnect_required("Session timed out after returning from background.")
+	elif state == State.CHAR_LIST_READY or state == State.CHAR_SERVER_SELECT:
+		# The login and char servers close a connection that sends nothing for stall_time
+		# (60 s by default), which logged players out while they sat on Character Select or
+		# Create Character. The real client pings both every 12 s.
+		_keepalive_elapsed += delta
+		if _keepalive_elapsed >= KEEPALIVE_INTERVAL_SEC and transport != null:
+			_keepalive_elapsed = 0.0
+			if state == State.CHAR_LIST_READY:
+				transport.send_bytes(RAthenaPackets.encode_ch_ping(account_id))
+			elif not _pending_username.is_empty():
+				transport.send_bytes(RAthenaPackets.encode_ca_connect_info_changed(_pending_username))
 
 
 func _notification(what: int) -> void:
@@ -230,7 +242,7 @@ func begin_login(host: String, port: int, username: String, password: String) ->
 		return
 
 	obfuscation.configure(false, 0, 0, 0)
-	_set_state(State.CONNECTING_LOGIN, "Connecting to login server %s:%d..." % [_login_host, _login_port])
+	_set_state(State.CONNECTING_LOGIN, "Connecting to the login server...")
 	transport.connect_to_host(_login_host, _login_port, 10.0)
 
 
@@ -246,7 +258,7 @@ func connect_to_char_server(server_index: int = 0) -> void:
 
 	buffer.clear()
 	obfuscation.configure(false, 0, 0, 0)
-	_set_state(State.CONNECTING_CHAR, "Connecting to character server %s:%d..." % [char_host, char_port])
+	_set_state(State.CONNECTING_CHAR, "Connecting to the character server...")
 	transport.connect_to_host(char_host, char_port, 10.0)
 
 
@@ -516,6 +528,8 @@ func _on_transport_data(chunk: PackedByteArray) -> void:
 
 
 func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
+	# Any packet from the server after a resume proves the connection is alive.
+	_awaiting_resume_pong = false
 	if profile.is_ignored(opcode):
 		return
 
@@ -599,7 +613,7 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		var map_port := int(zone["port"])
 		transport.close("")
 		buffer.clear()
-		_set_state(State.CONNECTING_MAP, "Connecting to map server %s:%d (%s)..." % [map_host, map_port, current_map])
+		_set_state(State.CONNECTING_MAP, "Entering %s..." % current_map.get_basename())
 		transport.connect_to_host(map_host, map_port, 10.0)
 		return
 

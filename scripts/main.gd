@@ -8,6 +8,9 @@ var session: GameSession
 var resource_client: ResourceClient
 var asset_cache: AssetCache
 var _resource_host_override := ""
+var _preload_mode := "all"
+var loading_overlay: LoadingOverlay
+var download_badge: DownloadBadge
 var _pending_ground_skill_id: int = 0
 
 @onready var game_world: GameWorld = $GameWorld
@@ -49,6 +52,15 @@ func _ready() -> void:
 
 	_connect_signals()
 
+	# Loading panel and download badge sit above every screen.
+	loading_overlay = LoadingOverlay.new()
+	loading_overlay.name = "LoadingOverlay"
+	$UILayer.add_child(loading_overlay)
+	download_badge = DownloadBadge.new()
+	download_badge.name = "DownloadBadge"
+	download_badge.overlay = loading_overlay
+	$UILayer.add_child(download_badge)
+
 	login_screen.set_defaults(str(endpoint.get("host", "52.63.183.124")), int(endpoint.get("login_port", 6900)), profile)
 	_show_only_screen("login")
 	if not FileAccess.file_exists(LOCAL_CONFIG_PATH):
@@ -56,6 +68,36 @@ func _ready() -> void:
 		login_screen.set_status("No config/local_server.cfg in this build: using built-in settings (README 3).", true)
 	elif not config_problem.is_empty():
 		login_screen.set_status("config/local_server.cfg: %s" % config_problem, true)
+	_boot_download()
+
+
+## Downloads every sprite sheet that is missing or out of date before the login screen
+## ([resources] preload = "all", the default). The first launch fetches everything; later
+## launches only what changed on the server. On failure the player can retry or carry on with
+## what is already on the device.
+func _boot_download() -> void:
+	if _preload_mode != "all" or not asset_cache.is_enabled():
+		return
+	login_screen.visible = false
+	var on_progress := func(done_bytes: int, total_bytes: int, done_files: int, total_files: int):
+		loading_overlay.show_progress("Downloading game data",
+			float(done_bytes) / float(maxi(total_bytes, 1)),
+			"%s / %s  -  %d / %d files" % [LoadingOverlay.format_mb(done_bytes), LoadingOverlay.format_mb(total_bytes), done_files, total_files])
+	asset_cache.preload_progress.connect(on_progress)
+	while true:
+		loading_overlay.show_progress("Downloading game data", -1.0, "Checking for updates...")
+		asset_cache.preload_all()
+		var result: Array = await asset_cache.preload_finished
+		var failed := int(result[0])
+		if failed == 0:
+			break
+		var detail := ("Could not reach the download server (%s)." % str(result[1])) if failed < 0 \
+			else ("%d file(s) could not be downloaded." % failed)
+		if not await loading_overlay.ask_retry("Download incomplete", detail + "\nRetry, or continue with what is already downloaded."):
+			break
+	asset_cache.preload_progress.disconnect(on_progress)
+	loading_overlay.close()
+	_show_only_screen("login")
 
 
 ## Resource server (sprite downloads): [resources] in config/local_server.cfg. The host
@@ -75,7 +117,8 @@ func _setup_resources(default_host: String) -> void:
 	asset_cache = AssetCache.new()
 	asset_cache.name = "AssetCache"
 	asset_cache.client = resource_client
-	asset_cache.max_cache_bytes = maxi(int(res.get("max_cache_mb", 256)), 16) * 1024 * 1024
+	asset_cache.max_cache_bytes = maxi(int(res.get("max_cache_mb", 0)), 0) * 1024 * 1024
+	_preload_mode = str(res.get("preload", "all")).to_lower()
 	asset_cache.verbose = bool(res.get("verbose", false))
 	add_child(asset_cache)
 	_warn_if_resource_host_is_ip()
@@ -185,6 +228,7 @@ func _on_back_to_login() -> void:
 	skills_panel.visible = false
 	game_menu.visible = false
 	session.disconnect_session("Disconnected.")
+	login_screen.hide_server_select()
 	login_screen.set_busy(false)
 	login_screen.set_status("Ready to connect.", false)
 	_show_only_screen("login")
@@ -226,10 +270,12 @@ func _on_session_state_changed(new_state: int, status_text: String) -> void:
 		login_screen.set_status(status_text, new_state == GameSession.State.ERROR)
 	if new_state == GameSession.State.DISCONNECTED or new_state == GameSession.State.ERROR:
 		login_screen.set_busy(false)
+		login_screen.hide_server_select()
 
 
 func _on_login_failed(message: String) -> void:
 	login_screen.set_busy(false)
+	login_screen.hide_server_select()
 	login_screen.set_status(message, true)
 	_show_only_screen("login")
 
@@ -239,6 +285,7 @@ func _on_session_error(message: String) -> void:
 	if game_hud.visible:
 		game_hud.show_toast(message, true)
 	else:
+		login_screen.hide_server_select()
 		login_screen.set_status(message, true)
 		_show_only_screen("login")
 
@@ -248,6 +295,15 @@ func _on_char_servers_received(servers: Array) -> void:
 
 
 func _on_character_list_received(characters: Array) -> void:
+	# Sheets for every character on the account, and the Create Character defaults.
+	var stems: Array = [SpriteSheet.player_stem(0, 1, 1), SpriteSheet.player_stem(0, 0, 1)]
+	for ch in characters:
+		var sex := int(ch.get("sex", -1))
+		stems.append(SpriteSheet.player_stem(int(ch.get("job", 0)), sex if sex >= 0 else session.sex,
+			int(ch.get("head", 1)), maxi(int(ch.get("headpalette", 0)), 0)))
+	await loading_overlay.load_stems(stems, "Loading characters")
+	if session.state != GameSession.State.CHAR_LIST_READY:
+		return # disconnected while loading
 	login_screen.hide_server_select()
 	char_select_screen.account_sex = session.sex
 	char_select_screen.set_characters(characters)
@@ -255,6 +311,12 @@ func _on_character_list_received(characters: Array) -> void:
 
 
 func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
+	var ch := session.selected_character
+	var sex := int(ch.get("sex", -1))
+	await loading_overlay.load_stems(SpriteSheet.player_wanted_stems(int(session.player_stats.get("job", ch.get("job", 0))),
+		sex if sex >= 0 else session.sex, int(ch.get("head", 1)), maxi(int(ch.get("headpalette", 0)), 0)), "Entering %s" % map_name.get_basename())
+	if session.state != GameSession.State.IN_GAME:
+		return
 	_show_only_screen("in_game")
 	game_hud.update_map_coords(map_name, grid_pos)
 	game_hud.show_toast("Entered %s (%d, %d)" % [map_name, grid_pos.x, grid_pos.y], false)

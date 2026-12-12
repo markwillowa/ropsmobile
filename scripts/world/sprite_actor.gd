@@ -107,11 +107,11 @@ func _build_visuals() -> void:
 ## Loads the RO sprite for this look (SpriteSheet.find_player). Returns true when a sheet is
 ## shown now; a missing or newer sheet may still arrive from the resource server.
 ## sex: 1 = male, 0 = female (rAthena).
-func apply_look(job: int, sex: int, hair: int) -> bool:
+func apply_look(job: int, sex: int, hair: int, hair_color: int = 0) -> bool:
 	_look_kind = "player"
-	_look_args = [job, sex, hair]
-	var sheet := SpriteSheet.find_player(job, sex, hair)
-	_watch(SpriteSheet.player_wanted_stems(job, sex, hair), sheet)
+	_look_args = [job, sex, hair, hair_color]
+	var sheet := SpriteSheet.find_player(job, sex, hair, hair_color)
+	_watch(SpriteSheet.player_wanted_stems(job, sex, hair, hair_color), sheet)
 	return _use_sheet(sheet)
 
 
@@ -140,7 +140,7 @@ func _on_sprite_ready(sheet_stem: String) -> void:
 	var sheet: SpriteSheet = null
 	match _look_kind:
 		"player":
-			sheet = SpriteSheet.find_player(int(_look_args[0]), int(_look_args[1]), int(_look_args[2]))
+			sheet = SpriteSheet.find_player(int(_look_args[0]), int(_look_args[1]), int(_look_args[2]), int(_look_args[3]))
 		"mob":
 			sheet = SpriteSheet.find_mob(int(_look_args[0]))
 	if sheet != null and sheet != _sheet:
