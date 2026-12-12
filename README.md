@@ -265,9 +265,13 @@ Run it from the project folder. Coverage: grid/world conversion and position bit
 with 1-byte fragments, combined bursts, invalid variable lengths and unknown IDs; obfuscation; packet encoders
 and decoders; the login → char → map → move → skill list/upgrade/cast/reject → pause/resume transitions;
 that unhandled server packets are skipped without dropping the session; and that every hand-registered
-server packet length matches the generated rAthena table.
+server packet length matches the generated rAthena table; and unit packets (monsters and other players
+appearing, walking, being hit and dying, at the sizes rAthena's structs compile to).
 
-The asset pipeline has its own Python tests (one compiles rathena's decryption code to check the port against it):
+The asset pipeline has its own Python tests. One compiles rathena's decryption code to check the port
+against it. The others build small `.spr`/`.act` files by hand and check the decoders, the head-on-body
+anchors, mirrored directions, the PNG output, and the `sprite` and `mob` commands end to end (missing
+sprites, `--sprite-names`, `--skip-existing`):
 
 ```bash
 python3 -m unittest discover -s tools/assetgen/tests -v
@@ -353,6 +357,11 @@ On a physical Android phone, with the test server running:
 4. Open **Skills** → tap a skill → **Assign to Hotbar** → cast it → the server's result (or its rejection,
    e.g. not enough SP) is shown.
 5. Switch away from the app and back → the session resumes, or a **Reconnect** prompt appears.
+6. With player sheets installed (section 10.4): your character is the real Novice sprite and turns to face the
+   way it walks. Rotate the camera: it keeps facing the same way on the map.
+7. Walk to a field with monsters (for example `prt_fild08`), with monster sheets installed (section 10.5):
+   monsters appear with their names, walk around, play attack/hurt when you fight, and play their death
+   animation before disappearing. Without sheets they are red stand-in figures.
 
 Record which steps ran on a real phone, which only in an emulator, and which are unverified.
 
@@ -369,7 +378,7 @@ use. The built-in procedural placeholders work without any.
 | Step | What | Status |
 |---|---|---|
 | 1 | Read the client: GRF 0x200 (all encryption modes), `data.ini` order, `data/` override, CP949 names | Done, tested on synthetic files; **not yet run on the real kRO client** |
-| 2 | Sprites: `.spr` + `.act` → body + head PNG sheet + JSON, loaded by `SpriteActor` | Done, tested on synthetic files; **not yet run on the real kRO client** |
+| 2 | Sprites: `.spr` + `.act` → PNG sheet + JSON for players (body + head) and monsters, loaded by `SpriteActor`; the app shows, moves, animates and removes monsters and other players from the server's unit packets | Done, tested on synthetic files and compiled rAthena structs; **not yet run on the real kRO client, in Godot or against the live server** |
 | 3 | Maps: `.gat` → walkability grid, `.gnd` + `.rsw` + `.rsm` → `.glb` (1 unit = 1 cell, `GridCoords.CELL_SIZE`) | Planned |
 | 4 | HTTP `manifest.json` on the server + `AssetCache` in the app, with placeholders as fallback | Planned |
 
@@ -437,52 +446,168 @@ Files are looked up like the Windows client does: loose `data/` first, then the 
 order (lowest number first), case-insensitive. Use `--no-data-folder` to read only the GRFs. See
 `tools/assetgen/README.md` for every command and option.
 
-### 10.3 Run step 2 (player sprites) on the EC2 server (Windows)
+### 10.3 Step 2 overview: what gets built
 
-`assetgen.py sprite` reads the body (`data\sprite\인간족\몸통\<남|여>\초보자_<남|여>`) and every head
-(`...\머리통\<남|여>\<n>_<남|여>`) and draws the head onto the body at the body's anchor, as roBrowserLegacy
-does. Each sex and hair combination becomes one sheet, `job0_<m|f>_hair<n>.png` + `.json`. The sheet holds
-13 actions (idle, walk, sit, attack, cast, ...) in all 8 directions.
+Step 2 turns client sprites (`.spr` images + `.act` animations) into sheets the app can draw. Each sheet is a
+PNG plus a JSON file that says where every frame is and how fast it plays. Two commands build them:
 
-On the Windows EC2 server, in PowerShell from `C:\ropsmobile`:
+| Command | Reads from the client | Writes | Used for |
+|---|---|---|---|
+| `sprite` | body `data\sprite\인간족\몸통\<남\|여>\초보자_<남\|여>` + heads `...\머리통\<남\|여>\<n>_<남\|여>` | `job0_<m\|f>_hair<n>.png/.json` | your character and other players |
+| `mob` | `data\sprite\몬스터\<name>` for every monster in rAthena's `mob_db.yml` | `mob<id>.png/.json` | monsters, plus pets, homunculi, mercenaries and elementals |
+
+How the sheets are drawn follows roBrowserLegacy (`src/Loaders/Sprite.js`, `Action.js`,
+`Renderer/Entity/EntityRender.js`):
+
+- **Players:** the head is placed on the body at the body's anchor, at `body anchor − head anchor`. The sheet
+  has 13 actions in all 8 directions: idle, walk, sit, pickup, ready, attack, hurt, freeze, dead, freeze2,
+  attack2, attack3, cast.
+- **Monsters:** the body only. The sheet has 5 actions in all 8 directions: idle, walk, attack, hurt, dead.
+- **Directions:** each action has 8 directions. The app picks one from the way the unit faces and the camera
+  angle, so turning the camera turns the sprites too.
+- **Duplicates:** identical frames are stored once. Every frame has the feet at the same point, so the sprite
+  stays steady.
+
+All commands below run **on the Windows EC2 server, in PowerShell, from `C:\ropsmobile`**, after `git pull`.
+`build/` is git-ignored, so the sheets never reach the repo.
+
+### 10.4 Player sprites
 
 ```powershell
-git pull
 python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `--sex m,f` | both | `m`, `f` or `m,f` |
+| `--hair all` | every head found (1 to `--max-hair`, default 40) | `1`, `1-5` or `1,4,7` |
+| `--job 0` | 0 (Novice) | job id used in the file name |
+| `--body NAME` | `초보자` for job 0 | Korean body sprite name for other jobs, e.g. `--job 1 --body 검사` |
+
+Each sheet prints `wrote job0_m_hair1.png (...)`. The last line counts sheets and failures. A missing body or
+head prints `FAILED ... not found`.
+
+### 10.5 Monster sprites
+
+```powershell
+# a few first, to check it works
+python3 tools/assetgen/assetgen.py mob --client raw_assets --out build/sprites --ids 1002,1007,1063
+# then all of them (resumable)
+python3 tools/assetgen/assetgen.py mob --client raw_assets --out build/sprites --skip-existing
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `--ids all` | every monster in the db | `1002`, `1001-1100` or `1002,1007` |
+| `--mob-db PATH` | `rathena/db/pre-re/mob_db.yml` | repeat it to add your server's custom monsters: `--mob-db rathena/db/pre-re/mob_db.yml --mob-db rathena/db/import/mob_db.yml` (later files win) |
+| `--skip-existing` | off | leaves sheets already in `--out`, so an interrupted run carries on where it stopped |
+| `--sprite-names FILE` | none | overrides for monsters whose sprite file is not their AegisName in lower case (below) |
+
+**How the sprite file is found:** the monster's `AegisName` from `mob_db.yml` in lower case. For example,
+`PORING` becomes `data\sprite\몬스터\poring.spr` + `.act`. That matches most monsters. The real client looks the
+name up in its `jobname` Lua table, and a few entries differ. The run ends with a list such as:
+
+```text
+no sprite in the client for 3 monster(s) (add them to --sprite-names):
+  MISSING 1001 SCORPION (scorpion)
+```
+
+For each one, find the real file name, then put it in a text file such as `build/sprite_names.txt`. One monster
+per line: the id, a space, the sprite name. `#` starts a comment:
+
+```powershell
+python3 tools/assetgen/assetgen.py list --client raw_assets --ext spr --grep "몬스터\scorp"
+```
+
+```text
+# id   sprite name (file name without .spr). This line is only an example of the format.
+1001   scorpion_x
+```
+
+Then build them with `--ids 1001 --sprite-names build/sprite_names.txt`.
+
+**Time:** each sheet takes a few seconds in pure Python. Rough guess, not measured on the real client: all
+~1,000 monsters take about an hour. Use `--ids` for the monsters on the maps you test first, and
+`--skip-existing` to resume.
+
+### 10.6 Copy the sheets to the Mac and build the APK
+
+On the server, zip everything in `build/sprites` (player and monster sheets together):
+
+```powershell
 Compress-Archive -Force build/sprites/* build/sprites.zip
 ```
 
-`build/` is git-ignored, so the sheets never reach the repo. Use `--sex m` and `--hair 1-5` to build fewer
-sheets. Each sheet takes a few seconds in pure Python. Each sheet's line reads `wrote job0_m_hair1.png (...)`,
-and the last line counts the sheets and any failures.
-
 Copy `build\sprites.zip` to the Mac that exports the APK, through your RDP session or with `scp` if OpenSSH
-Server is enabled on the instance. Then unzip it into `assets/sprites/`:
+Server is enabled on the instance. Then, on the Mac, from the repo folder:
 
 ```bash
 unzip -o ~/Downloads/sprites.zip -d assets/sprites/
 ```
 
-Then open the project in Godot once so it imports the PNGs, and export. At map entry the app picks the sheet
-for the character's job, sex (account sex) and hair style (`head`). It tries `user://sprites/` first (for
-step 4), then `res://assets/sprites/`. If no sheet matches, it falls back to the Novice sheet, then to any
-hair, then to the procedural placeholder. `assets/sprites/*` is git-ignored: the sheets are Gravity's art and
-are never committed. They are only in your local APK until step 4 downloads them instead.
+Open the project in the Godot editor once so it imports the new PNGs, then export (section 6). `project.godot`
+imports textures without VRAM compression or mipmaps, so the sprites stay pixel-sharp. The export preset adds
+`assets/sprites/*.json` to the APK. `assets/sprites/*` is git-ignored because the sheets are Gravity's art,
+and they are never committed. They are only in your local APK until step 4 downloads them instead.
 
-**If `sprite` stops with `UnicodeEncodeError: 'charmap' codec can't encode characters`**, the server has a copy
-from before the fix: the sheet JSON is now always written as UTF-8 (Windows defaults to cp1252, which has no
-Korean). Run `git pull` and try again. If it still fails, share the full
-traceback. It shows only paths, never file contents.
+### 10.7 How the app uses the sheets
 
-### 10.4 Other local folders
+**Finding a sheet:** the app looks in `user://sprites/` first (step 4 will download there), then
+`res://assets/sprites/`.
+
+| Unit (server object type) | Sheet it looks for | If none is found |
+|---|---|---|
+| Your character | `job<job>_<sex>_hair<head>`, then the Novice sheet (`job0`) with that hair, then any hair | the plain stand-in figure |
+| Other players (`0`), NPCs with a player look (`1`) | same as your character | stand-in figure, light blue |
+| Monsters (`5`), pets (`7`), homunculi (`8`), mercenaries (`9`), elementals (`10`), NPCs with a monster look (`12`) | `mob<job id>` | stand-in figure, red, plus a `GameWorld: no sheet mob<id>` line in the log |
+| Other NPCs (`6`) | none yet (NPC sprite names come from the client's Lua tables) | stand-in figure, yellow |
+
+**Server packets the app now reads** (layouts checked against rAthena's `packets_struct.hpp` by compiling
+the structs: 108, 107 and 114 bytes at PACKETVER 20211103):
+
+| Packet | What the app does |
+|---|---|
+| `0x09FF` ZC_NOTIFY_STANDENTRY, `0x09FE` ZC_NOTIFY_NEWENTRY | shows the unit at its cell, facing its direction, with its name above it |
+| `0x09FD` ZC_NOTIFY_MOVEENTRY | walks it from its start cell to its destination at its speed (a straight line: the app has no map walls yet) |
+| `0x0088` ZC_STOPMOVE | puts it on the stopping cell |
+| `0x08C8` ZC_NOTIFY_ACT | for hits (actions 0, 4, 8, 9, 10): the attacker turns to the target and plays **attack**, and a target that takes damage plays **hurt**. This includes your own character. |
+| `0x0080` ZC_NOTIFY_VANISH | type 1 (died): plays **dead**, then removes it after 1.6 s. Other types remove it at once. |
+
+All units are cleared when you change maps.
+
+**Not done yet:**
+- **Skills:** monster skills, cast bars and spell effects.
+- **HP:** HP bars and damage numbers.
+- **Clicking monsters:** you can't tap a monster to attack it yet.
+- **Player gear:** hats, weapons and hair colour on players.
+- **NPCs:** their own sprites.
+- **Walls:** paths that go around walls (needs step 3).
+
+### 10.8 Troubleshooting sprites
+
+| What you see | Cause and fix |
+|---|---|
+| `UnicodeEncodeError: 'charmap' codec can't encode characters` | An older assetgen. JSON is now always written as UTF-8 (Windows defaults to cp1252, which has no Korean). `git pull` and run again. |
+| `MISSING <id> <AEGIS> (<name>)` after `mob` | No `.spr`/`.act` under that name. Add the real name with `--sprite-names` (section 10.5). |
+| `FAILED ...: not an SPR file` / `truncated ACT` | That file is damaged or a format version assetgen doesn't read. Send the line. It contains only the path. |
+| Monsters show as red stand-ins in the app | That `mob<id>` sheet is not in `assets/sprites/`. Check the Godot output for `GameWorld: no sheet mob<id>`, build that id, copy it and re-export. |
+| Your character is still the stand-in | No `job<job>_<m\|f>_hair<n>` and no `job0_*` sheet. Build them with `sprite`. |
+| Sprites look blurry | Their PNGs were imported before `project.godot` turned off VRAM compression. In Godot, select `assets/sprites/*.png` and choose **Reimport**, or delete `.godot/imported` and reopen. |
+| Sprites face the wrong way | Tell me the unit, the camera angle and the direction it walked. The mapping is in `SpriteActor._screen_direction()`. |
+
+When reporting a problem, share the command's output. It shows only file names, sizes and ids, never
+file contents.
+
+### 10.9 Other local folders
 
 - **`assets/icon.svg`, `assets/app_icon/`**: the app icon, an original "R" crest drawn for this project (not
   Gravity's Ragnarok artwork). The SVGs are the source. The Android launcher PNGs (`icon_192.png`, adaptive
   `icon_foreground_432.png` + `icon_background_432.png`) are rendered from them; after editing an SVG, re-render
   with any SVG renderer (for example headless Chrome) at those sizes.
-- **`assets/maps/`, `assets/sprites/`, `assets/icons/`**: Godot-ready files built into the APK (development
-  only, until step 4 downloads them instead). Assign sprite sheets to `SpriteActor`'s `Sprite3D` with
-  **Nearest** filtering.
+- **`assets/sprites/`**: the sheets from section 10.6 (git-ignored). `SpriteActor` loads them by name, so there
+  is nothing to assign in the editor.
+- **`assets/maps/`, `assets/icons/`**: reserved for step 3 maps and item icons (development only, until step 4
+  downloads them instead).
 
 ---
 
@@ -492,10 +617,15 @@ traceback. It shows only paths, never file contents.
 - **`scripts/protocol/`**: `ByteReader`, `ByteWriter`, `PacketBuffer` (stream framing), `PacketObfuscation`,
   `ProtocolProfile` (opcodes and lengths for the pinned version), `RAthenaPackets` (encoders/decoders).
 - **`scripts/protocol/generated/`**: server packet length tables generated by `tools/packetgen/` from rAthena.
-- **`tools/assetgen/`**: server-side asset pipeline (Python, standard library). Reads the kRO client via `data.ini`, the GRFs and `data/` (section 10).
+- **`tools/assetgen/`**: server-side asset pipeline (Python, standard library). Reads the kRO client via `data.ini`, the GRFs and `data/`, and builds player and monster sprite sheets (section 10).
 - **`scripts/world/grid_coords.gd`**: the one place that converts RO cells `(gx, gy)` to Godot world `(wx, 0, wz)`.
 - **`scripts/session/`**: `GameSession` state machine and `SkillCatalog` metadata.
 - **`scripts/world/`, `scenes/world/`**: `GameWorld`, `CameraRig`, `SpriteActor`.
+  Other units go through one path. `RAthenaPackets.decode_zc_unit_entry` / `decode_zc_notify_vanish` /
+  `decode_zc_notify_act` decode the packets. `GameSession._dispatch_unit_packet` keeps `GameSession.units`
+  and emits `unit_appeared` / `unit_moved` / `unit_stopped` / `unit_vanished` / `unit_acted`. `GameWorld` then
+  creates one `SpriteActor` per unit under its `Units` node. `SpriteActor` loads `job…`/`mob…` sheets
+  (section 10.7) and picks the direction from the camera.
 - **`scripts/ui/`, `scenes/ui/`**: `LoginScreen`, `CharSelectScreen`, `GameHUD` (stats, hotbar, reconnect prompt), `SkillsPanel`, `GameMenu`.
 - **`scripts/ui/game_menu.gd`**: the HUD's **Menu** window, with tabs for Status, Equipment, Inventory, Skills (opens
   `SkillsPanel`), Map, World, Party, Guild and Friends. What is live today:

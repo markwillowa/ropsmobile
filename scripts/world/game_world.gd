@@ -10,6 +10,17 @@ const GROUND_Y := 0.0
 var session: GameSession = null
 var ground_target_mode: bool = false
 
+## Monsters, NPCs and other players in sight: server id -> SpriteActor.
+var _unit_actors: Dictionary = {}
+var _units_root: Node3D = null
+
+## ZC_NOTIFY_ACT actions that are hits (0 hit, 4 endure, 8 multi-hit, 9 multi-hit endure, 10 critical).
+const HIT_ACTIONS := [0, 4, 8, 9, 10]
+const DEATH_FADE_SECONDS := 1.6
+const PLAYER_LOOK_TYPES := [RAthenaPackets.UNIT_PC, RAthenaPackets.UNIT_NPC_PC_LOOK]
+const MOB_LOOK_TYPES := [RAthenaPackets.UNIT_MOB, RAthenaPackets.UNIT_NPC_MOB_LOOK, RAthenaPackets.UNIT_PET,
+	RAthenaPackets.UNIT_HOMUN, RAthenaPackets.UNIT_MERC, RAthenaPackets.UNIT_ELEMENTAL]
+
 @onready var camera_rig: CameraRig = $CameraRig
 @onready var player_actor: SpriteActor = $PlayerActor
 @onready var ground_body: StaticBody3D = $GroundBody
@@ -22,6 +33,9 @@ func _ready() -> void:
 	_setup_ground_appearance()
 	if target_marker != null:
 		target_marker.visible = false
+	_units_root = Node3D.new()
+	_units_root.name = "Units"
+	add_child(_units_root)
 	if camera_rig != null and player_actor != null:
 		camera_rig.set_target(player_actor, true)
 
@@ -38,6 +52,16 @@ func bind_session(game_session: GameSession) -> void:
 		session.player_stats_updated.connect(_on_player_stats_updated)
 	if not session.skill_cast_result.is_connected(_on_skill_cast_result):
 		session.skill_cast_result.connect(_on_skill_cast_result)
+	if not session.unit_appeared.is_connected(_on_unit_appeared):
+		session.unit_appeared.connect(_on_unit_appeared)
+	if not session.unit_moved.is_connected(_on_unit_moved):
+		session.unit_moved.connect(_on_unit_moved)
+	if not session.unit_stopped.is_connected(_on_unit_stopped):
+		session.unit_stopped.connect(_on_unit_stopped)
+	if not session.unit_vanished.is_connected(_on_unit_vanished):
+		session.unit_vanished.connect(_on_unit_vanished)
+	if not session.unit_acted.is_connected(_on_unit_acted):
+		session.unit_acted.connect(_on_unit_acted)
 
 
 func set_ground_target_mode(active: bool) -> void:
@@ -117,6 +141,7 @@ func _show_target_marker(cell: Vector2i) -> void:
 
 
 func _on_map_entered(_map_name: String, grid_pos: Vector2i) -> void:
+	_clear_units()
 	if session != null:
 		var job := int(session.player_stats.get("job", 0))
 		var hair := int(session.selected_character.get("head", 1))
@@ -146,6 +171,95 @@ func _on_player_stats_updated(stats: Dictionary) -> void:
 
 func _on_skill_cast_result(ok: bool, _skill_id: int, _level: int, _message: String, _target_id: int, _ground_pos: Vector2i) -> void:
 	player_actor.trigger_cast_effect(ok)
+
+
+func _clear_units() -> void:
+	for id in _unit_actors:
+		var actor = _unit_actors[id]
+		if is_instance_valid(actor):
+			actor.queue_free()
+	_unit_actors.clear()
+
+
+func _on_unit_appeared(unit: Dictionary) -> void:
+	if _units_root == null:
+		return
+	var id := int(unit["id"])
+	var actor = _unit_actors.get(id, null)
+	if not is_instance_valid(actor):
+		actor = SpriteActor.new()
+		actor.name = "Unit_%d" % id
+		_units_root.add_child(actor)
+		_unit_actors[id] = actor
+		_apply_unit_look(actor, unit)
+	actor.set_actor_name(str(unit.get("name", "")))
+	actor.snap_to_cell(Vector2i(int(unit["x"]), int(unit["y"])))
+	actor.face_server_dir(int(unit.get("dir", 0)))
+
+
+## Picks the sprite for a unit by its object type: player sheets for players (and NPCs that
+## use a player look), monster sheets for monsters, pets, homunculi, mercenaries and
+## elementals (their job is a mob class id). Other NPCs keep the tinted placeholder.
+func _apply_unit_look(actor: SpriteActor, unit: Dictionary) -> void:
+	var job := int(unit.get("job", 0))
+	var object_type := int(unit.get("object_type", -1))
+	if object_type in PLAYER_LOOK_TYPES:
+		if not actor.apply_look(job, int(unit.get("sex", 0)), int(unit.get("head", 1))):
+			actor.set_placeholder_tint(Color(0.85, 0.95, 1.0))
+	elif object_type in MOB_LOOK_TYPES:
+		if not actor.apply_mob_look(job):
+			print("GameWorld: no sheet mob%d (%s); using the placeholder" % [job, str(unit.get("name", ""))])
+			actor.set_placeholder_tint(Color(1.0, 0.55, 0.5))
+	else:
+		actor.set_placeholder_tint(Color(1.0, 0.95, 0.6))
+
+
+func _on_unit_moved(id: int, src: Vector2i, dst: Vector2i, speed_ms_per_cell: int) -> void:
+	var actor = _unit_actors.get(id, null)
+	if not is_instance_valid(actor):
+		return
+	if actor.current_cell != src:
+		actor.snap_to_cell(src)
+	actor.walk_from_to(src, dst, speed_ms_per_cell)
+
+
+func _on_unit_stopped(id: int, pos: Vector2i) -> void:
+	var actor = _unit_actors.get(id, null)
+	if is_instance_valid(actor):
+		actor.snap_to_cell(pos)
+
+
+## vanish_type 1 = died: play the death animation, then remove. Other types remove at once.
+func _on_unit_vanished(id: int, vanish_type: int) -> void:
+	var actor = _unit_actors.get(id, null)
+	_unit_actors.erase(id)
+	if not is_instance_valid(actor):
+		return
+	if vanish_type == 1:
+		actor.play_action("dead", true)
+		get_tree().create_timer(DEATH_FADE_SECONDS).timeout.connect(actor.queue_free)
+	else:
+		actor.queue_free()
+
+
+func _actor_for_id(id: int) -> SpriteActor:
+	if session != null and id == session.account_id:
+		return player_actor
+	var actor = _unit_actors.get(id, null)
+	return actor if is_instance_valid(actor) else null
+
+
+func _on_unit_acted(act: Dictionary) -> void:
+	if not HIT_ACTIONS.has(int(act.get("action", -1))):
+		return
+	var src := _actor_for_id(int(act.get("src_id", 0)))
+	var target := _actor_for_id(int(act.get("target_id", 0)))
+	if src != null:
+		if target != null:
+			src.face_toward(target.global_position)
+		src.play_action("attack")
+	if target != null and int(act.get("damage", 0)) > 0:
+		target.play_action("hurt")
 
 
 func _setup_ground_appearance() -> void:

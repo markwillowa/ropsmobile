@@ -49,8 +49,18 @@ signal friends_updated(friends: Array)
 signal ping_updated(ping_ms: int)
 signal session_error(message: String)
 signal reconnect_prompted(reason: String)
+## Other units on the map (monsters, NPCs, other players). unit is the decoded entry dictionary
+## from RAthenaPackets.decode_zc_unit_entry; "id" is the key the other unit signals use.
+signal unit_appeared(unit: Dictionary)
+signal unit_moved(id: int, src: Vector2i, dst: Vector2i, speed_ms_per_cell: int)
+signal unit_stopped(id: int, pos: Vector2i)
+signal unit_vanished(id: int, vanish_type: int)
+## Attacks and hits between any units, the player included (decode_zc_notify_act).
+signal unit_acted(act: Dictionary)
 
 var auto_select_single_server: bool = true
+## Units currently in sight, id -> last decoded entry (positions kept up to date).
+var units: Dictionary = {}
 var ping_ms: int = 0
 var _last_ping_sent_msec: int = 0
 
@@ -406,6 +416,7 @@ func reset_session_data() -> void:
 	_pending_create_slot = -1
 	current_map = ""
 	confirmed_pos = Vector2i.ZERO
+	units.clear()
 	skills.clear()
 	inventory.clear()
 	_inventory_loading = false
@@ -603,6 +614,7 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 			_set_error("Malformed ZC_ACCEPT_ENTER packet.")
 			return
 		confirmed_pos = Vector2i(int(enter["x"]), int(enter["y"]))
+		units.clear()
 		map_x_size = int(enter["x_size"])
 		map_y_size = int(enter["y_size"])
 		_send_map_packet(RAthenaPackets.encode_cz_notify_actorinit(profile))
@@ -639,6 +651,15 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		if sm.get("ok", false) and (int(sm["account_id"]) == account_id or int(sm["account_id"]) == 0):
 			confirmed_pos = Vector2i(int(sm["x"]), int(sm["y"]))
 			player_position_corrected.emit(confirmed_pos)
+		elif sm.get("ok", false) and units.has(int(sm["account_id"])):
+			var stop_id := int(sm["account_id"])
+			var stop_pos := Vector2i(int(sm["x"]), int(sm["y"]))
+			units[stop_id]["x"] = stop_pos.x
+			units[stop_id]["y"] = stop_pos.y
+			unit_stopped.emit(stop_id, stop_pos)
+		return
+
+	if _dispatch_unit_packet(opcode, pkt):
 		return
 
 	if opcode == profile.get_opcode("ZC_NPCACK_MAPMOVE"):
@@ -646,6 +667,7 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		if mm.get("ok", false):
 			current_map = str(mm["map_name"])
 			confirmed_pos = Vector2i(int(mm["x"]), int(mm["y"]))
+			units.clear()
 			map_entered.emit(current_map, confirmed_pos)
 		return
 
@@ -741,6 +763,50 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 			var msg := "Cast %s Lv.%d at (%d, %d)" % [meta["name"], int(gs["level"]), cell.x, cell.y]
 			skill_cast_result.emit(true, sid, int(gs["level"]), msg, 0, cell)
 		return
+
+
+## Monsters, NPCs and other players: appear, walk, vanish, attack. Returns true when handled.
+func _dispatch_unit_packet(opcode: int, pkt: PackedByteArray) -> bool:
+	var kind := ""
+	if opcode == profile.get_opcode("ZC_NOTIFY_STANDENTRY"):
+		kind = "stand"
+	elif opcode == profile.get_opcode("ZC_NOTIFY_NEWENTRY"):
+		kind = "new"
+	elif opcode == profile.get_opcode("ZC_NOTIFY_MOVEENTRY"):
+		kind = "move"
+	if kind != "":
+		var unit := RAthenaPackets.decode_zc_unit_entry(profile, pkt, kind)
+		var unit_id := int(unit.get("id", 0))
+		if not unit.get("ok", false) or unit_id == 0 or unit_id == account_id:
+			return true
+		var known := units.has(unit_id)
+		units[unit_id] = unit
+		if kind == "move":
+			var src := Vector2i(int(unit["x"]), int(unit["y"]))
+			var dst := Vector2i(int(unit["dst_x"]), int(unit["dst_y"]))
+			if not known:
+				unit_appeared.emit(unit)
+			unit["x"] = dst.x
+			unit["y"] = dst.y
+			unit_moved.emit(unit_id, src, dst, int(unit["speed"]))
+		else:
+			unit_appeared.emit(unit)
+		return true
+
+	if opcode == profile.get_opcode("ZC_NOTIFY_VANISH"):
+		var gone := RAthenaPackets.decode_zc_notify_vanish(pkt)
+		var gone_id := int(gone.get("id", 0))
+		if gone.get("ok", false) and units.has(gone_id):
+			units.erase(gone_id)
+			unit_vanished.emit(gone_id, int(gone["type"]))
+		return true
+
+	if opcode == profile.get_opcode("ZC_NOTIFY_ACT"):
+		var act := RAthenaPackets.decode_zc_notify_act(pkt)
+		if act.get("ok", false):
+			unit_acted.emit(act)
+		return true
+	return false
 
 
 func _send_map_packet(raw_pkt: PackedByteArray) -> void:

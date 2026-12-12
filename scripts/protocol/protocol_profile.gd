@@ -47,6 +47,9 @@ var zc_accept_enter_has_sex: bool = false
 var zc_use_skill_32bit_level: bool = true
 var zc_skillinfo_is_v2_no_name: bool = true
 var zc_ack_touseskill_32bit_items: bool = true
+## Unit entry packets (0x09FD/0x09FE/0x09FF) carry a u32 shield after the weapon from
+## PACKETVER_RE_NUM 20180704 / PACKETVER_MAIN_NUM 20181121 on (rAthena packets_struct.hpp).
+var unit_entry_has_shield: bool = true
 
 ## Logical packet name -> 16-bit opcode
 var packet_ids: Dictionary = {}
@@ -175,6 +178,13 @@ static func create_rathena_20211103_pinned() -> ProtocolProfile:
 	p.register_packet("ZC_STOPMOVE", 0x0088, 10)
 	p.register_packet("ZC_NPCACK_MAPMOVE", 0x0091, 22)
 
+	# Other units: monsters, NPCs, other players (src/map/packets_struct.hpp, packets.hpp)
+	p.register_packet("ZC_NOTIFY_VANISH", 0x0080, 7)
+	p.register_packet("ZC_NOTIFY_MOVEENTRY", 0x09FD, -1)  # packet_unit_walking
+	p.register_packet("ZC_NOTIFY_NEWENTRY", 0x09FE, -1)   # packet_spawn_unit
+	p.register_packet("ZC_NOTIFY_STANDENTRY", 0x09FF, -1) # packet_idle_unit
+	p.register_packet("ZC_NOTIFY_ACT", 0x08C8, 34)        # attacks, damage, sit/stand
+
 	# Status & Params
 	p.register_packet("ZC_PAR_CHANGE", 0x00B0, 8)
 	p.register_packet("ZC_LONGPAR_CHANGE", 0x00B1, 8)
@@ -225,6 +235,7 @@ static func create_unverified_reference_20180620() -> ProtocolProfile:
 	p.load_generated_lengths(GeneratedLengths20180620.LENGTHS)
 	p.char_info_stride = 155
 	p.char_info_64bit_hpsp = false
+	p.unit_entry_has_shield = false # PACKETVER_RE_NUM 20180620 < 20180704
 	p.cz_enter_length = 19
 	p.zc_skillinfo_is_v2_no_name = false
 	p.zc_ack_touseskill_32bit_items = false
@@ -260,10 +271,7 @@ static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 	p.register_ignored_packet(0x01D7, 15)  # ZC_SPRITE_CHANGE2 (15 bytes for PACKETVER >= 20180704/20181121)
 	p.register_ignored_packet(0x008E, -1)  # ZC_NOTIFY_PLAYERCHAT
 	p.register_ignored_packet(0x009A, -1)  # ZC_BROADCAST
-	p.register_ignored_packet(0x0080, 7)   # ZC_NOTIFY_VANISH
 	p.register_ignored_packet(0x090F, -1)  # ZC_NOTIFY_NEWENTRY10
-	p.register_ignored_packet(0x09FF, -1)  # ZC_NOTIFY_STANDENTRY11
-	p.register_ignored_packet(0x09FD, -1)  # ZC_NOTIFY_MOVEENTRY11
 	p.register_ignored_packet(0x0B0A, -1)  # equipment item list before 20200723 (0x0B39 is decoded instead)
 	p.register_ignored_packet(0x0ACB, 12)  # ZC_LONGLONGPAR_CHANGE
 	p.register_ignored_packet(0x0ADE, 6)   # ZC_REPUTE / misc

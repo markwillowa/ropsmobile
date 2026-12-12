@@ -29,6 +29,8 @@ from spr import Frame, Sprite
 GROUP_NAMES = ["idle", "walk", "sit", "pickup", "ready", "attack", "hurt", "freeze",
                "dead", "freeze2", "attack2", "attack3", "cast"]
 HEAD_DIRECTION_GROUPS = {0, 2}  # idle and sit pick frames by head direction, not time
+# Monster action groups (x8 directions). Monsters have no head and animate idle over time.
+MOB_GROUP_NAMES = ["idle", "walk", "attack", "hurt", "dead"]
 
 PIXELS_PER_CELL = 35  # roBrowser: 35 sprite pixels = one map cell (2D path, 175 / 5 in 3D)
 MAX_SHEET_WIDTH = 2048
@@ -129,7 +131,8 @@ def _draw(canvas: bytearray, cw: int, ch: int, ox: int, oy: int, op: DrawOp) -> 
             canvas[di + 3] = int(out_a * 255 + 0.5)
 
 
-def _frame_parts(body: Part, head: Optional[Part], group: int, direction: int) -> List[List[Tuple[Part, ActFrame]]]:
+def _frame_parts(body: Part, head: Optional[Part], group: int, direction: int,
+                 head_dir_groups=frozenset()) -> List[List[Tuple[Part, ActFrame]]]:
     """Per output frame, the (part, act frame) list to draw, body first."""
     out: List[List[Tuple[Part, ActFrame]]] = []
     b_actions = body.act.actions
@@ -141,7 +144,7 @@ def _frame_parts(body: Part, head: Optional[Part], group: int, direction: int) -
     h_frames: List[ActFrame] = []
     if head is not None and head.act.actions:
         h_frames = head.act.actions[(group * 8 + direction) % len(head.act.actions)].frames
-    if group in HEAD_DIRECTION_GROUPS:
+    if group in head_dir_groups:
         drawn = [(body, b_frames[0])]
         if h_frames:
             drawn.append((head, h_frames[0]))
@@ -154,10 +157,19 @@ def _frame_parts(body: Part, head: Optional[Part], group: int, direction: int) -
     return out
 
 
-def build_sheet(body: Part, head: Optional[Part], groups: Optional[List[int]] = None):
-    """Returns (width, height, rgba bytes, metadata dict)."""
+def build_sheet(body: Part, head: Optional[Part], groups: Optional[List[int]] = None,
+                group_names: Optional[List[str]] = None, head_dir_groups=None):
+    """Returns (width, height, rgba bytes, metadata dict).
+
+    Defaults are for players (13 groups, idle/sit by head direction). For a monster pass
+    head=None, group_names=MOB_GROUP_NAMES and head_dir_groups=frozenset().
+    """
+    if group_names is None:
+        group_names = GROUP_NAMES
+    if head_dir_groups is None:
+        head_dir_groups = HEAD_DIRECTION_GROUPS
     if groups is None:
-        groups = list(range(min(len(GROUP_NAMES), (len(body.act.actions) + 7) // 8)))
+        groups = list(range(min(len(group_names), (len(body.act.actions) + 7) // 8)))
 
     plan: Dict[int, Tuple[float, List[List[List[DrawOp]]]]] = {}
     minx = miny = math.inf
@@ -168,7 +180,7 @@ def build_sheet(body: Part, head: Optional[Part], groups: Optional[List[int]] = 
         delay = body.act.actions[g * 8].delay_ms
         dirs = []
         for d in range(8):
-            frames_ops = [_ops_for(parts) for parts in _frame_parts(body, head, g, d)]
+            frames_ops = [_ops_for(parts) for parts in _frame_parts(body, head, g, d, head_dir_groups)]
             for ops in frames_ops:
                 for op in ops:
                     x0, y0, x1, y1 = _op_bounds(op)
@@ -204,7 +216,7 @@ def build_sheet(body: Part, head: Optional[Part], groups: Optional[List[int]] = 
                     cells.append(bytes(canvas))
                 ids.append(seen[key])
             dir_ids.append(ids)
-        actions_meta[GROUP_NAMES[g] if g < len(GROUP_NAMES) else f"group{g}"] = {
+        actions_meta[group_names[g] if g < len(group_names) else f"group{g}"] = {
             "group": g, "delay_ms": round(delay, 2), "dirs": dir_ids}
 
     columns = max(1, min(len(cells), MAX_SHEET_WIDTH // cw))

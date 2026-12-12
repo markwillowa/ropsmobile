@@ -17,6 +17,7 @@ func _init() -> void:
 	_test_create_character()
 	_test_session_refused_login_and_resume_drop()
 	_test_generated_length_tables()
+	_test_unit_packets()
 
 	print("----------------------------------------")
 	print("Tests passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -832,3 +833,151 @@ func _build_zc_ack_touseskill(sid: int, cause: int) -> PackedByteArray:
 	w.write_u8(0)
 	w.write_u8(cause)
 	return w.to_bytes()
+
+
+## Builds packet_idle_unit (0x09FF, kind "stand"), packet_spawn_unit (0x09FE, "new") or
+## packet_unit_walking (0x09FD, "move") in rAthena's field order (packets_struct.hpp).
+## Sizes for PACKETVER 20211103 (compiled from the structs): 108, 107, 114.
+func _build_unit_entry(kind: String, object_type: int, id: int, job: int, name: String,
+		x: int, y: int, dir: int = 0, dst := Vector2i.ZERO, speed: int = 200, with_shield: bool = true) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16({"stand": 0x09FF, "new": 0x09FE, "move": 0x09FD}[kind])
+	w.write_u16(0) # length, patched below
+	w.write_u8(object_type)
+	w.write_u32(id)      # AID
+	w.write_u32(id)      # GID
+	w.write_i16(speed)
+	w.write_i16(0)       # bodyState
+	w.write_i16(0)       # healthState
+	w.write_u32(0)       # effectState
+	w.write_i16(job)
+	w.write_u16(2)       # head (hair style)
+	w.write_u32(0)       # weapon
+	if with_shield:
+		w.write_u32(0)   # shield
+	w.write_u16(0)       # accessory
+	if kind == "move":
+		w.write_u32(12345) # moveStartTime
+	w.write_u16(0)       # accessory2
+	w.write_u16(0)       # accessory3
+	w.write_i16(0)       # headpalette
+	w.write_i16(0)       # bodypalette
+	w.write_i16(0)       # headDir
+	w.write_u16(0)       # robe
+	w.write_u32(0)       # GUID
+	w.write_i16(0)       # GEmblemVer
+	w.write_i16(0)       # honor
+	w.write_u32(0)       # virtue
+	w.write_u8(0)        # isPKModeON
+	w.write_u8(1)        # sex
+	if kind == "move":
+		w.write_bytes(GridCoords.encode_move_data(x, y, dst.x, dst.y, 8, 8))
+	else:
+		w.write_bytes(GridCoords.encode_pos_dir(x, y, dir))
+	w.write_u8(5)        # xSize
+	w.write_u8(5)        # ySize
+	if kind == "stand":
+		w.write_u8(0)    # state
+	w.write_i16(12)      # clevel
+	w.write_i16(0)       # font
+	w.write_u32(500)     # maxHP
+	w.write_u32(420)     # HP
+	w.write_u8(0)        # isBoss
+	w.write_u16(0)       # body
+	w.write_fixed_string(name, 24)
+	w.patch_u16_at(2, w.size())
+	return w.to_bytes()
+
+
+func _build_zc_notify_vanish(id: int, vanish_type: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x0080)
+	w.write_u32(id)
+	w.write_u8(vanish_type)
+	return w.to_bytes()
+
+
+func _build_zc_notify_act(src: int, target: int, damage: int, action: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(0x08C8)
+	w.write_u32(src)
+	w.write_u32(target)
+	w.write_u32(1000) # serverTick
+	w.write_u32(400)  # srcSpeed
+	w.write_u32(300)  # dmgSpeed
+	w.write_u32(damage)
+	w.write_u8(0)     # isSPDamage
+	w.write_i16(1)    # count
+	w.write_u8(action)
+	w.write_u32(0)    # leftDamage
+	return w.to_bytes()
+
+
+func _test_unit_packets() -> void:
+	var prof := ProtocolProfile.create_rathena_20211103_pinned()
+	_assert_eq(_build_unit_entry("stand", 5, 1, 1002, "Poring", 1, 1).size(), 108, "packet_idle_unit is 108 bytes")
+	_assert_eq(_build_unit_entry("new", 5, 1, 1002, "Poring", 1, 1).size(), 107, "packet_spawn_unit is 107 bytes")
+	_assert_eq(_build_unit_entry("move", 5, 1, 1002, "Poring", 1, 1).size(), 114, "packet_unit_walking is 114 bytes")
+	_assert(not prof.is_ignored(0x09FF) and not prof.is_ignored(0x09FD) and not prof.is_ignored(0x0080),
+		"Unit packets are decoded, not ignored")
+
+	var idle := RAthenaPackets.decode_zc_unit_entry(prof, _build_unit_entry("stand", 5, 110000123, 1002, "Poring", 160, 190, 4), "stand")
+	_assert(idle["ok"], "Idle unit decodes")
+	_assert_eq(int(idle["id"]), 110000123, "Idle unit id")
+	_assert_eq(int(idle["object_type"]), RAthenaPackets.UNIT_MOB, "Idle unit is a monster")
+	_assert_eq(int(idle["job"]), 1002, "Idle unit mob class")
+	_assert_eq(Vector2i(int(idle["x"]), int(idle["y"])), Vector2i(160, 190), "Idle unit cell")
+	_assert_eq(int(idle["dir"]), 4, "Idle unit direction")
+	_assert_eq(int(idle["hp"]), 420, "Idle unit HP")
+	_assert_eq(str(idle["name"]), "Poring", "Idle unit name")
+
+	var walk := RAthenaPackets.decode_zc_unit_entry(prof, _build_unit_entry("move", 5, 7, 1002, "Poring", 160, 190, 0, Vector2i(163, 188), 400), "move")
+	_assert(walk["ok"], "Walking unit decodes")
+	_assert_eq(Vector2i(int(walk["dst_x"]), int(walk["dst_y"])), Vector2i(163, 188), "Walking unit destination")
+	_assert_eq(int(walk["speed"]), 400, "Walking unit speed")
+	_assert_eq(str(walk["name"]), "Poring", "Walking unit name after moveStartTime")
+
+	var old_prof := ProtocolProfile.create_unverified_reference_20180620()
+	var old_idle := RAthenaPackets.decode_zc_unit_entry(old_prof,
+		_build_unit_entry("stand", 5, 9, 1031, "Poporing", 50, 60, 2, Vector2i.ZERO, 200, false), "stand")
+	_assert(old_idle["ok"] and str(old_idle["name"]) == "Poporing", "20180620 unit entry has no shield field")
+
+	# Session: appear, walk, attack, die; and the player's own id is not a unit.
+	var mock := MockTransport.new()
+	var session := GameSession.new(prof, mock)
+	session.auto_select_single_server = false
+	session.begin_login("127.0.0.1", 6900, "fixture_user", "fixture_secret")
+	mock.push_server_bytes(_build_ac_accept_login_0ac4(2000002, 333, 444, 0, "127.0.0.1", 6121, "PinnedRO"))
+	session.connect_to_char_server(0)
+	var aid_echo := ByteWriter.new()
+	aid_echo.write_u32(2000002)
+	var combined := PackedByteArray()
+	combined.append_array(aid_echo.to_bytes())
+	combined.append_array(_build_hc_accept_enter_006b(prof, 150002, "PinnedNovice", 0, 12, 8, 250, 250, 90, 90, 3, "prontera.gat"))
+	mock.push_server_bytes(combined)
+	session.select_character(0)
+	mock.push_server_bytes(_build_hc_notify_zonesvr_0ac5(150002, "prontera.gat", "127.0.0.1", 5121))
+	mock.push_server_bytes(_build_zc_accept_enter_02eb(156, 191, 4))
+	_assert_eq(session.state, GameSession.State.IN_GAME, "Unit test session is in game")
+
+	var events := []
+	session.unit_appeared.connect(func(u): events.append(["appeared", int(u["id"])]))
+	session.unit_moved.connect(func(id, _s, d, _sp): events.append(["moved", id, d]))
+	session.unit_vanished.connect(func(id, t): events.append(["vanished", id, t]))
+	session.unit_acted.connect(func(a): events.append(["acted", int(a["src_id"]), int(a["damage"])]))
+
+	var burst := PackedByteArray()
+	burst.append_array(_build_unit_entry("stand", 5, 501, 1002, "Poring", 160, 190))
+	burst.append_array(_build_unit_entry("stand", 0, 2000002, 0, "PinnedNovice", 156, 191)) # self: ignored
+	burst.append_array(_build_unit_entry("move", 5, 501, 1002, "Poring", 160, 190, 0, Vector2i(158, 190)))
+	burst.append_array(_build_zc_notify_act(2000002, 501, 17, 0))
+	burst.append_array(_build_zc_notify_vanish(501, 1))
+	mock.push_server_bytes(burst)
+	_assert_eq(session.state, GameSession.State.IN_GAME, "Unit packets keep the session in game")
+	_assert_eq(events.size(), 4, "Unit events: appear, move, act, vanish (self skipped)")
+	if events.size() == 4:
+		_assert_eq(events[0], ["appeared", 501], "Monster appeared")
+		_assert_eq(events[1], ["moved", 501, Vector2i(158, 190)], "Monster walked")
+		_assert_eq(events[2], ["acted", 2000002, 17], "Player hit the monster")
+		_assert_eq(events[3], ["vanished", 501, 1], "Monster died")
+	_assert(not session.units.has(501), "Dead monster removed from session.units")

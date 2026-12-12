@@ -199,5 +199,74 @@ class SpriteCli(unittest.TestCase):
         self.assertIn("not found", r.stderr)
 
 
+MOB_DB = """Header:
+  Type: MOB_DB
+  Version: 5
+
+Body:
+  - Id: 1001
+    AegisName: SCORPION
+    Name: Scorpion
+    Level: 24
+  - Id: 1002
+    AegisName: PORING
+    Name: Poring
+    Drops:
+      - Item: Jellopy
+"""
+
+
+def mob_files():
+    pix = bytes([0, 1, 1, 1] + [1] * 20)
+    spr = make_spr_v21([(4, 6, pix)], [], [(0, 0, 0), RED])
+    actions = []
+    for g in range(5):
+        for d in range(8):
+            actions.append([([(0, -3, 0, 0, 0)], []) for _ in range(3 if g == 0 else 2)])
+    return spr, make_act_v25(actions, [120.0] * 40)
+
+
+class MobCli(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        spr, act = mob_files()
+        make_grf(self.tmp / "data.grf", {
+            "data\\sprite\\몬스터\\poring.spr": (spr, 0x01),
+            "data\\sprite\\몬스터\\poring.act": (act, 0x01),
+            "data\\sprite\\몬스터\\scorp_x.spr": (spr, 0x01),
+            "data\\sprite\\몬스터\\scorp_x.act": (act, 0x01),
+        })
+        (self.tmp / "data.ini").write_text("[Data]\n0=data.grf\n")
+        (self.tmp / "mob_db.yml").write_text(MOB_DB, encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_tool(self, *extra):
+        return subprocess.run([sys.executable, str(TOOL / "assetgen.py"), "mob", "--client", str(self.tmp),
+                               "--mob-db", str(self.tmp / "mob_db.yml"), "--out", str(self.tmp / "out"), *extra],
+                              capture_output=True, text=True)
+
+    def test_builds_found_and_reports_missing(self):
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("MISSING 1001 SCORPION (scorpion)", r.stderr)
+        meta = json.loads((self.tmp / "out" / "mob1002.json").read_bytes().decode("utf-8"))
+        self.assertEqual((meta["mob_id"], meta["aegis_name"], meta["name"]), (1002, "PORING", "Poring"))
+        self.assertEqual(sorted(meta["actions"]), ["attack", "dead", "hurt", "idle", "walk"])
+        self.assertEqual(len(meta["actions"]["idle"]["dirs"][0]), 3)  # monsters animate idle over time
+        self.assertAlmostEqual(meta["actions"]["walk"]["delay_ms"], 120.0, places=2)
+        self.assertFalse((self.tmp / "out" / "mob1001.json").exists())
+
+    def test_sprite_name_override_and_skip_existing(self):
+        (self.tmp / "names.txt").write_text("# id sprite\n1001 scorp_x\n")
+        r = self.run_tool("--ids", "1001", "--sprite-names", str(self.tmp / "names.txt"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.tmp / "out" / "mob1001.png").exists())
+        r = self.run_tool("--ids", "1001-1002", "--skip-existing")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("1 already there", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

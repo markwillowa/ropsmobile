@@ -4,8 +4,8 @@ Runs on the server that holds the kRO client (`data.ini`, the GRFs, `data/`) and
 into files the Godot client can download. Python 3.8+ standard library only: copy this
 folder to the server and run it, nothing to install.
 
-**Status: step 2 of 4.** Reads and extracts client files, and converts player sprites
-(`.spr`/`.act` → PNG + JSON). Still to come: walkability (`.gat`), maps (`.gnd`/`.rsw`/`.rsm` → `.glb`),
+**Status: step 2 of 4.** Reads and extracts client files, and converts player and monster sprites
+(`.spr`/`.act` → PNG + JSON). The full guide is in the main README, sections 10.3 to 10.8. Still to come: walkability (`.gat`), maps (`.gnd`/`.rsw`/`.rsm` → `.glb`),
 then an HTTP manifest plus an `AssetCache` in the app.
 
 ## Running it on the EC2 server
@@ -52,6 +52,7 @@ Run from the repo root. `--client` is the folder that holds `data.ini` (`raw_ass
 | `list --client raw_assets [filters]` | size, source (`data/` or GRF name) and path of each matching file |
 | `extract --client raw_assets --out DIR filters` | writes matching files under `DIR/data/...`; needs at least one filter |
 | `sprite --client raw_assets --out DIR [--sex m,f] [--hair all\|1-5] [--job 0] [--body NAME]` | body + head sheets `job<j>_<m\|f>_hair<n>.png/.json` for `SpriteActor` (README section 10.3) |
+| `mob --client raw_assets --out DIR [--ids all\|1002,1007] [--mob-db PATH ...] [--sprite-names FILE] [--skip-existing]` | monster sheets `mob<id>.png/.json` from rAthena's `mob_db.yml` (README section 10.5) |
 | `header FILE.grf ...` | raw GRF header (version, file count), works for any version |
 
 Filters: `--grep TEXT` (path substring, case-insensitive), `--glob PATTERN` (e.g. `"data\\sprite\\*.spr"`),
@@ -71,6 +72,25 @@ python3 tools/assetgen/assetgen.py header  raw_assets/data.grf
 or head; it exits with status 1 if any failed or none were written. The JSON is always UTF-8 (the Korean source
 paths are in it), so it works on a Windows server whose default encoding is cp1252. On Windows, write to a
 relative folder such as `--out build/sprites`.
+
+`mob` finds each monster's sprite as `data\sprite\몬스터\<aegisname lower case>.spr/.act` and lists the ones it
+can't find as `MISSING <id> <AEGIS> (<name>)` at the end. Give the real names in a `--sprite-names` file of
+`id sprite_name` lines. Exit status is 1 if any sheet failed or none were written.
+
+## Modules
+
+| File | What it does |
+|---|---|
+| `grf.py`, `grfcrypt.py`, `clientfs.py` | GRF 0x200 reading and decryption, `data.ini` order, `data/` override |
+| `spr.py` | `.spr` → RGBA frames (palette and RGBA, RLE, bottom-up RGBA rows, magenta key) |
+| `act.py` | `.act` → actions, frames, layers, anchors, delays (versions 1.x to 2.5) |
+| `rosprite.py` | draws layers (offset, mirror, scale, rotation, tint), head on body anchor, packs the sheet |
+| `mobdb.py` | Id / AegisName / Name from `mob_db.yml`, plus `--sprite-names` overrides |
+| `pngio.py` | PNG writer (and a reader for the tests) |
+
+The `.spr`/`.act` layouts and the compositing rules follow roBrowserLegacy's `src/Loaders/Sprite.js`,
+`src/Loaders/Action.js` and `src/Renderer/Entity/EntityRender.js`. The code is written for this project,
+not copied.
 
 ## Supported
 

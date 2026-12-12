@@ -10,7 +10,8 @@ Usage:
     python3 tools/assetgen/assetgen.py info    --client /path/to/kRO
     python3 tools/assetgen/assetgen.py list    --client /path/to/kRO [--grep prontera] [--ext gat,rsw] [--limit 50]
     python3 tools/assetgen/assetgen.py extract --client /path/to/kRO --grep "data\\prontera." --out /tmp/out
-    python3 tools/assetgen/assetgen.py sprite  --client /path/to/kRO --out assets/sprites
+    python3 tools/assetgen/assetgen.py sprite  --client /path/to/kRO --out build/sprites
+    python3 tools/assetgen/assetgen.py mob     --client /path/to/kRO --out build/sprites --ids 1002,1007
 
 Options:
     --data-ini NAME     ini file to read (default data.ini)
@@ -32,7 +33,8 @@ from act import ActError, parse_act  # noqa: E402
 from clientfs import ClientFS, ClientFsError  # noqa: E402
 from grf import GrfError, read_header  # noqa: E402
 from pngio import encode_png  # noqa: E402
-from rosprite import Part, build_sheet  # noqa: E402
+from mobdb import read_mob_db, read_sprite_overrides  # noqa: E402
+from rosprite import MOB_GROUP_NAMES, Part, build_sheet  # noqa: E402
 from spr import SprError, parse_spr  # noqa: E402
 
 # Body sprite names per job id (data\sprite\인간족\몸통\<sex>\<name>_<sex>). Add more with --body.
@@ -197,6 +199,63 @@ def cmd_sprite(args) -> int:
     return 1 if failed or not written else 0
 
 
+def cmd_mob(args) -> int:
+    """Monster sheets (body only) named mob<id>.png/.json, from rAthena's mob_db.yml."""
+    db_paths = [Path(p) for p in (args.mob_db or ["rathena/db/pre-re/mob_db.yml"])]
+    for p in db_paths:
+        if not p.exists():
+            print(f"mob db not found: {p} (pass --mob-db)", file=sys.stderr)
+            return 2
+    mobs = read_mob_db(db_paths)
+    overrides = read_sprite_overrides(Path(args.sprite_names)) if args.sprite_names else {}
+    wanted = sorted(set(_parse_hair(args.ids))) if args.ids != "all" else sorted(mobs)
+    unknown = [i for i in wanted if i not in mobs]
+    if unknown:
+        print(f"not in the mob db, skipped: {', '.join(map(str, unknown))}", file=sys.stderr)
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = skipped = 0
+    missing = []
+    failed = 0
+    with _open(args) as fs:
+        for mob_id in wanted:
+            mob = mobs.get(mob_id)
+            if mob is None:
+                continue
+            stem = f"mob{mob_id}"
+            if args.skip_existing and (out_dir / f"{stem}.json").exists() and (out_dir / f"{stem}.png").exists():
+                skipped += 1
+                continue
+            sprite = overrides.get(mob_id, mob.sprite_name)
+            base = f"data\\sprite\\몬스터\\{sprite}"
+            if fs.resolve(base + ".spr") is None or fs.resolve(base + ".act") is None:
+                missing.append(f"{mob_id} {mob.aegis_name} ({sprite})")
+                continue
+            try:
+                body = _load_part(fs, base, True)
+                w, h, rgba, meta = build_sheet(body, None, group_names=MOB_GROUP_NAMES, head_dir_groups=frozenset())
+            except (SprError, ActError, GrfError, ValueError) as exc:
+                print(f"FAILED {mob_id} {mob.aegis_name}: {exc}", file=sys.stderr)
+                failed += 1
+                continue
+            meta.update({"mob_id": mob_id, "aegis_name": mob.aegis_name, "name": mob.name,
+                         "source": {"body": base}})
+            (out_dir / f"{stem}.png").write_bytes(encode_png(w, h, rgba))
+            (out_dir / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),
+                                                  encoding="utf-8")
+            print(f"wrote {stem}.png  {mob.aegis_name} ({w}x{h}, {meta['frame_count']} frames)")
+            written += 1
+    if missing:
+        print(f"no sprite in the client for {len(missing)} monster(s) (add them to --sprite-names):", file=sys.stderr)
+        for line in missing:
+            print(f"  MISSING {line}", file=sys.stderr)
+    print(f"{written} monster sheet(s) in {out_dir}"
+          + (f", {skipped} already there" if skipped else "")
+          + (f", {len(missing)} missing" if missing else "")
+          + (f", {failed} failed" if failed else ""))
+    return 1 if failed or (not written and not skipped) else 0
+
+
 def cmd_header(args) -> int:
     """Print the raw header of single GRF files, even unsupported versions."""
     for p in args.files:
@@ -241,13 +300,25 @@ def main(argv=None) -> int:
     p.add_argument("--sex", default="m,f", help="m, f or m,f")
     p.add_argument("--hair", default="all", help="hair ids: all, 1, 1-5 or 1,4,7")
     p.add_argument("--max-hair", type=int, default=40, help="highest hair id tried with --hair all")
+    p = sub.add_parser("mob", help="monster sprite sheets for the app")
+    p.add_argument("--client", required=True)
+    p.add_argument("--data-ini", default="data.ini")
+    p.add_argument("--no-data-folder", action="store_true")
+    p.add_argument("--out", required=True, help="output folder, e.g. build/sprites")
+    p.add_argument("--mob-db", action="append",
+                   help="rAthena mob_db.yml; repeat to add db/import (later wins). "
+                        "Default rathena/db/pre-re/mob_db.yml")
+    p.add_argument("--ids", default="all", help="monster ids: all, 1002, 1001-1010 or 1002,1007")
+    p.add_argument("--sprite-names", help="file of 'id sprite_name' lines for monsters whose sprite "
+                                          "is not the AegisName in lower case")
+    p.add_argument("--skip-existing", action="store_true", help="leave sheets that are already in --out")
     p = sub.add_parser("header")
     p.add_argument("files", nargs="+")
 
     args = ap.parse_args(argv)
     try:
         return {"info": cmd_info, "list": cmd_list, "extract": cmd_extract,
-                "sprite": cmd_sprite, "header": cmd_header}[args.cmd](args)
+                "sprite": cmd_sprite, "mob": cmd_mob, "header": cmd_header}[args.cmd](args)
     except (ClientFsError, GrfError, SprError, ActError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

@@ -14,6 +14,7 @@ enum AnimState {
 	IDLE,
 	WALK,
 	CAST,
+	ACTION, # a one-shot sheet action (attack, hurt, dead) named by _action_name
 }
 
 var current_cell := Vector2i.ZERO
@@ -39,6 +40,8 @@ var _heading := Vector2(0.0, 1.0)  # world XZ direction the character faces; +Z 
 var _walk_ms_per_cell: float = 150.0
 var _last_action := ""
 var _last_dir := -1
+var _action_name := ""
+var _action_hold := false # keep the last frame (dead) instead of returning to idle
 
 
 func _ready() -> void:
@@ -114,6 +117,56 @@ func apply_look(job: int, sex: int, hair: int) -> bool:
 	return false
 
 
+## Loads a monster sheet (mob<id>.png/.json from `assetgen.py mob`). Returns true when found.
+func apply_mob_look(mob_id: int) -> bool:
+	for dir_path in SPRITE_DIRS:
+		if _try_load_sheet(dir_path, "mob%d" % mob_id):
+			return true
+	return false
+
+
+## Tints the procedural placeholder (used for units without a sheet).
+func set_placeholder_tint(tint: Color) -> void:
+	if _sprite != null and _ro_meta.is_empty():
+		_sprite.modulate = tint
+
+
+## Plays a sheet action once (attack, hurt, dead, pickup...). hold keeps the last frame.
+## Without a sheet only "dead" has an effect: the placeholder fades out.
+func play_action(action_name: String, hold: bool = false) -> void:
+	if _ro_meta.is_empty():
+		if action_name == "dead" and _sprite != null:
+			_sprite.modulate.a = 0.35
+		return
+	var actions: Dictionary = _ro_meta.get("actions", {})
+	if not actions.has(action_name):
+		return
+	_action_name = action_name
+	_action_hold = hold
+	_anim_state = AnimState.ACTION
+	_last_action = ""
+
+
+## Faces a RO server direction: 0 = north, counter-clockwise, 2 = west, 4 = south, 6 = east.
+func face_server_dir(dir: int) -> void:
+	var steps := [Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(-1, -1),
+		Vector2i(0, -1), Vector2i(1, -1), Vector2i(1, 0), Vector2i(1, 1)]
+	var g: Vector2i = steps[posmod(dir, 8)]
+	# RO +Y (north) is world -Z
+	_heading = Vector2(g.x, -g.y).normalized()
+	if g.x != 0:
+		_facing_left = g.x < 0
+
+
+## Turns to look at a world position (e.g. the target of an attack).
+func face_toward(world_pos: Vector3) -> void:
+	var d := Vector2(world_pos.x - global_position.x, world_pos.z - global_position.z)
+	if d.length() > 0.02:
+		_heading = d.normalized()
+		if absf(d.x) > 0.02:
+			_facing_left = d.x < 0.0
+
+
 func _try_load_sheet(dir_path: String, stem: String) -> bool:
 	if _sprite == null:
 		return false
@@ -174,7 +227,7 @@ func snap_to_cell(cell: Vector2i) -> void:
 	_move_start_world = world_pos
 	_move_target_world = world_pos
 	_move_progress = 1.0
-	if _cast_flash_timer <= 0.0:
+	if _cast_flash_timer <= 0.0 and not (_anim_state == AnimState.ACTION and _action_hold):
 		_anim_state = AnimState.IDLE
 
 
@@ -191,6 +244,8 @@ func walk_from_to(src: Vector2i, dst: Vector2i, speed_ms_per_cell: int = 150) ->
 	if step.length() > 0.02:
 		_heading = step.normalized()
 	_walk_ms_per_cell = float(maxi(speed_ms_per_cell, 50))
+	if _anim_state == AnimState.ACTION and _action_hold:
+		return
 	_anim_state = AnimState.WALK
 
 
@@ -205,7 +260,7 @@ func _process(delta: float) -> void:
 	if _move_progress < 1.0:
 		_move_progress = minf(_move_progress + delta / _move_duration, 1.0)
 		global_position = _move_start_world.lerp(_move_target_world, _move_progress)
-		if _move_progress >= 1.0 and _cast_flash_timer <= 0.0:
+		if _move_progress >= 1.0 and _cast_flash_timer <= 0.0 and _anim_state == AnimState.WALK:
 			_anim_state = AnimState.IDLE
 
 	if _cast_flash_timer > 0.0:
@@ -251,6 +306,8 @@ func _update_ro_frame() -> void:
 			action = "walk"
 		AnimState.CAST:
 			action = "cast"
+		AnimState.ACTION:
+			action = _action_name
 	var actions: Dictionary = _ro_meta.get("actions", {})
 	if not actions.has(action):
 		action = "idle"
@@ -272,8 +329,17 @@ func _update_ro_frame() -> void:
 	if action == "walk":
 		# roBrowser: walk delay scales with move speed (150 ms per cell is the base)
 		delay_ms = maxf(delay_ms * _walk_ms_per_cell / 150.0, 10.0)
-	var idx := int(floor(_anim_timer * 1000.0 / delay_ms)) % frames.size()
-	_set_ro_frame(int(frames[idx]))
+	var step := int(floor(_anim_timer * 1000.0 / delay_ms))
+	if _anim_state == AnimState.ACTION:
+		if step >= frames.size():
+			if _action_hold:
+				_set_ro_frame(int(frames[frames.size() - 1]))
+				return
+			_anim_state = AnimState.WALK if _move_progress < 1.0 else AnimState.IDLE
+			return
+		_set_ro_frame(int(frames[step]))
+		return
+	_set_ro_frame(int(frames[step % frames.size()]))
 
 
 func _set_ro_frame(cell_index: int) -> void:

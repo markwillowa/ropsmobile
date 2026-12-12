@@ -383,6 +383,104 @@ static func decode_zc_stopmove(pkt: PackedByteArray) -> Dictionary:
 	return {"ok": not r.has_error(), "account_id": account_id, "x": x, "y": y}
 
 
+## Unit object types (clif_bl_type in rAthena clif.cpp).
+const UNIT_PC := 0x0
+const UNIT_NPC_PC_LOOK := 0x1
+const UNIT_ITEM := 0x2
+const UNIT_SKILL := 0x3
+const UNIT_MOB := 0x5
+const UNIT_NPC := 0x6
+const UNIT_PET := 0x7
+const UNIT_HOMUN := 0x8
+const UNIT_MERC := 0x9
+const UNIT_ELEMENTAL := 0xA
+const UNIT_NPC_MOB_LOOK := 0xC
+
+## Decodes ZC_NOTIFY_STANDENTRY (0x09FF, kind "stand"), ZC_NOTIFY_NEWENTRY (0x09FE, "new")
+## and ZC_NOTIFY_MOVEENTRY (0x09FD, "move"): rAthena packet_idle_unit, packet_spawn_unit and
+## packet_unit_walking for PACKETVER >= 20150513. "id" is the block id (AID) that later
+## ZC_NOTIFY_VANISH / ZC_STOPMOVE / ZC_NOTIFY_ACT packets use.
+static func decode_zc_unit_entry(profile: ProtocolProfile, pkt: PackedByteArray, kind: String) -> Dictionary:
+	var r := ByteReader.new(pkt, 4) # opcode + packet length
+	var out := {"kind": kind}
+	out["object_type"] = r.read_u8()
+	out["id"] = r.read_u32()
+	out["gid"] = r.read_u32()
+	out["speed"] = r.read_i16()
+	out["body_state"] = r.read_i16()
+	out["health_state"] = r.read_i16()
+	out["effect_state"] = r.read_i32()
+	out["job"] = r.read_i16()
+	out["head"] = r.read_u16()
+	out["weapon"] = r.read_u32()
+	if profile.unit_entry_has_shield:
+		out["shield"] = r.read_u32()
+	out["accessory"] = r.read_u16()
+	if kind == "move":
+		out["move_start_time"] = r.read_u32()
+	out["accessory2"] = r.read_u16()
+	out["accessory3"] = r.read_u16()
+	out["head_palette"] = r.read_i16()
+	out["body_palette"] = r.read_i16()
+	out["head_dir"] = r.read_i16()
+	out["robe"] = r.read_u16()
+	out["guild_id"] = r.read_u32()
+	r.skip(2 + 2 + 4 + 1) # GEmblemVer, honor, virtue, isPKModeON
+	out["sex"] = r.read_u8()
+	if kind == "move":
+		var mv := GridCoords.decode_move_data(r.read_bytes(6), 0)
+		out["x"] = int(mv.get("x0", 0))
+		out["y"] = int(mv.get("y0", 0))
+		out["dst_x"] = int(mv.get("x1", 0))
+		out["dst_y"] = int(mv.get("y1", 0))
+		out["dir"] = 0
+	else:
+		var pd := GridCoords.decode_pos_dir(r.read_bytes(3), 0)
+		out["x"] = int(pd.get("x", 0))
+		out["y"] = int(pd.get("y", 0))
+		out["dir"] = int(pd.get("dir", 0))
+	r.skip(2) # xSize, ySize
+	if kind == "stand":
+		out["state"] = r.read_u8()
+	out["level"] = r.read_i16()
+	r.skip(2) # font
+	out["max_hp"] = r.read_i32()
+	out["hp"] = r.read_i32()
+	out["is_boss"] = r.read_u8()
+	out["body"] = r.read_u16()
+	out["name"] = r.read_fixed_string(24)
+	out["ok"] = not r.has_error()
+	return out
+
+
+## ZC_NOTIFY_VANISH: type 0 = out of sight, 1 = died, 2 = logged out, 3 = teleported.
+static func decode_zc_notify_vanish(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var id := r.read_u32()
+	var vanish_type := r.read_u8()
+	return {"ok": not r.has_error(), "id": id, "type": vanish_type}
+
+
+## ZC_NOTIFY_ACT (0x08C8): srcID, targetID, serverTick, srcSpeed, dmgSpeed, damage,
+## isSPDamage, count, action, leftDamage. action: 0 hit, 1 pick up, 2 sit, 3 stand,
+## 4 endure, 8 multi-hit, 9 multi-hit endure, 10 critical, 11 lucky dodge.
+static func decode_zc_notify_act(pkt: PackedByteArray) -> Dictionary:
+	var r := ByteReader.new(pkt, 2)
+	var out := {}
+	out["src_id"] = r.read_u32()
+	out["target_id"] = r.read_u32()
+	out["server_tick"] = r.read_u32()
+	out["src_speed"] = r.read_i32()
+	out["dmg_speed"] = r.read_i32()
+	out["damage"] = r.read_i32()
+	out["is_sp_damage"] = r.read_u8()
+	out["count"] = r.read_i16()
+	out["action"] = r.read_u8()
+	out["left_damage"] = r.read_i32()
+	out["ok"] = not r.has_error()
+	return out
+
+
 static func decode_zc_npcack_mapmove(pkt: PackedByteArray) -> Dictionary:
 	var r := ByteReader.new(pkt, 2)
 	var map_name := r.read_fixed_string(16)
