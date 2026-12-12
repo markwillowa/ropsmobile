@@ -69,8 +69,20 @@ signal unit_stopped(id: int, pos: Vector2i)
 signal unit_vanished(id: int, vanish_type: int)
 ## Attacks and hits between any units, the player included (decode_zc_notify_act).
 signal unit_acted(act: Dictionary)
+## NPC talk. event["type"] is one of:
+##   "text"   + "text": a line to add to the dialog (script `mes`)
+##   "next"   : show a Next button (npc_next)
+##   "close"  : show a Close button (npc_close)
+##   "menu"   + "options": choices (npc_choose, 1-based; npc_cancel_menu)
+##   "number" / "string": ask for a number or a text (npc_input_number / npc_input_text)
+##   "clear"  : empty the dialog text
+##   "end"    : the dialog is over (closed by the player, or the map changed)
+## Every event carries "npc_id".
+signal npc_dialog(event: Dictionary)
 
 var auto_select_single_server: bool = true
+## The NPC whose dialog is open (0 = none).
+var npc_dialog_id: int = 0
 ## Units currently in sight, id -> last decoded entry (positions kept up to date).
 var units: Dictionary = {}
 var ping_ms: int = 0
@@ -501,6 +513,135 @@ func attack_nearest() -> int:
 	return target
 
 
+## Back to the character list without logging out (CZ_RESTART type 1). rAthena answers with
+## ZC_RESTART_ACK: 1 = the char server expects us, so the app reconnects there and the usual
+## character list follows; 0 = refused (for example right after a hit, battle_config
+## prevent_logout), which comes out as character_select_refused.
+signal character_select_refused(message: String)
+const RESTART_CHAR_SELECT := 1
+var _char_select_pending := false
+
+func request_character_select() -> void:
+	if state != State.IN_GAME or _char_select_pending:
+		return
+	_char_select_pending = true
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_RESTART"))
+	w.write_u8(RESTART_CHAR_SELECT)
+	_send_map_packet(w.to_bytes())
+
+
+func _on_restart_ack(ok: bool) -> void:
+	_char_select_pending = false
+	if not ok:
+		character_select_refused.emit("You can't go to character select right now. Try again in a few seconds.")
+		return
+	_end_npc_dialog()
+	units.clear()
+	current_map = ""
+	selected_character = {}
+	transport.close("") # no "disconnected" signal: this is not a dropped connection
+	connect_to_char_server(clampi(_reconnect_server_index, 0, maxi(char_servers.size() - 1, 0)))
+
+
+## Unstuck: asks the server to send the character to its save point with the @load command.
+## Normal players may only use it when the server allows it (conf/groups.yml, group 0
+## "Player": Commands: load: true). Without that rAthena treats the line as chat.
+const UNSTUCK_COMMAND := "@load"
+
+func request_unstuck() -> void:
+	send_chat(UNSTUCK_COMMAND)
+
+
+## Starts talking to an NPC (CZ_CONTACTNPC). rAthena answers with dialog packets when the
+## NPC is within 14 cells or so; a far NPC just stays silent.
+func talk_to_npc(npc_id: int) -> void:
+	if state != State.IN_GAME or npc_id <= 0:
+		return
+	if npc_dialog_id != 0 and npc_dialog_id != npc_id:
+		return # one dialog at a time, as on the RO client
+	_send_map_packet(RAthenaPackets.encode_cz_contactnpc(profile, npc_id))
+
+
+## The player pressed Next.
+func npc_next() -> void:
+	if state == State.IN_GAME and npc_dialog_id != 0:
+		_send_map_packet(RAthenaPackets.encode_cz_npc_id_only(profile, "CZ_REQ_NEXT_SCRIPT", npc_dialog_id))
+
+
+## The player pressed Close: tells the server and ends the dialog.
+func npc_close() -> void:
+	if npc_dialog_id == 0:
+		return
+	if state == State.IN_GAME:
+		_send_map_packet(RAthenaPackets.encode_cz_npc_id_only(profile, "CZ_CLOSE_DIALOG", npc_dialog_id))
+	_end_npc_dialog()
+
+
+## A menu choice, 1-based in the options of the last "menu" event.
+func npc_choose(choice: int) -> void:
+	if state == State.IN_GAME and npc_dialog_id != 0 and choice >= 1 and choice < RAthenaPackets.NPC_MENU_CANCEL:
+		_send_map_packet(RAthenaPackets.encode_cz_choose_menu(profile, npc_dialog_id, choice))
+
+
+## Cancels a menu; rAthena ends the script, so the dialog ends too.
+func npc_cancel_menu() -> void:
+	if npc_dialog_id == 0:
+		return
+	if state == State.IN_GAME:
+		_send_map_packet(RAthenaPackets.encode_cz_choose_menu(profile, npc_dialog_id, RAthenaPackets.NPC_MENU_CANCEL))
+	_end_npc_dialog()
+
+
+func npc_input_number(value: int) -> void:
+	if state == State.IN_GAME and npc_dialog_id != 0:
+		_send_map_packet(RAthenaPackets.encode_cz_input_editdlg(profile, npc_dialog_id, value))
+
+
+func npc_input_text(text: String) -> void:
+	if state == State.IN_GAME and npc_dialog_id != 0:
+		_send_map_packet(RAthenaPackets.encode_cz_input_editdlgstr(profile, npc_dialog_id, text))
+
+
+func _end_npc_dialog() -> void:
+	if npc_dialog_id == 0:
+		return
+	var ended := npc_dialog_id
+	npc_dialog_id = 0
+	npc_dialog.emit({"type": "end", "npc_id": ended})
+
+
+## NPC dialog packets. Returns true when handled.
+func _dispatch_npc_packet(opcode: int, pkt: PackedByteArray) -> bool:
+	var ev := {}
+	if opcode == profile.get_opcode("ZC_SAY_DIALOG"):
+		var say := RAthenaPackets.decode_zc_npc_text(pkt)
+		if say.get("ok", false):
+			ev = {"type": "text", "npc_id": int(say["npc_id"]), "text": str(say["text"])}
+	elif opcode == profile.get_opcode("ZC_MENU_LIST"):
+		var menu := RAthenaPackets.decode_zc_npc_text(pkt)
+		if menu.get("ok", false):
+			ev = {"type": "menu", "npc_id": int(menu["npc_id"]), "options": RAthenaPackets.split_npc_menu(str(menu["text"]))}
+	else:
+		const ID_ONLY := {"ZC_WAIT_DIALOG": "next", "ZC_CLOSE_DIALOG": "close", "ZC_OPEN_EDITDLG": "number",
+			"ZC_OPEN_EDITDLGSTR": "string", "ZC_CLEAR_DIALOG": "clear"}
+		var kind := ""
+		for logical in ID_ONLY:
+			if opcode == profile.get_opcode(logical):
+				kind = ID_ONLY[logical]
+				break
+		if kind == "":
+			return false
+		var only := RAthenaPackets.decode_zc_npc_id(pkt)
+		if only.get("ok", false):
+			ev = {"type": kind, "npc_id": int(only["npc_id"])}
+	if ev.is_empty():
+		return true
+	npc_dialog_id = int(ev["npc_id"])
+	npc_dialog.emit(ev)
+	return true
+
+
 ## Public chat. The server echoes it back (ZC_NOTIFY_PLAYERCHAT), which is what the chat box shows.
 func send_chat(text: String) -> void:
 	var t := text.strip_edges()
@@ -533,9 +674,18 @@ func _dispatch_chat_packet(opcode: int, pkt: PackedByteArray) -> bool:
 	if kind == "":
 		return false
 	var msg := RAthenaPackets.decode_chat(pkt, kind)
-	if msg.get("ok", false):
+	if msg.get("ok", false) and not is_server_version_line(str(msg["text"])):
 		_add_chat_line(kind, str(msg["text"]))
 	return true
+
+
+## rAthena's login line "rAthena Version Git Hash: <hash>" / "... SVN: r<rev>" or "Cannot determine
+## SVN/Git version." (pc_show_version, map_msg.conf 1295/1296). It is server detail, not chat, so the
+## chat box leaves it out. The server can also stop sending it: display_version: no in
+## conf/battle/client.conf.
+static func is_server_version_line(text: String) -> bool:
+	var t := text.strip_edges()
+	return t.begins_with("rAthena Version ") or t == "Cannot determine SVN/Git version."
 
 
 func get_skill(skill_id: int) -> Dictionary:
@@ -555,6 +705,8 @@ func disconnect_session(reason: String = "Disconnected") -> void:
 		transport.close("")
 	buffer.clear()
 	_awaiting_resume_pong = false
+	_char_select_pending = false
+	_end_npc_dialog()
 	_set_state(State.DISCONNECTED, reason)
 
 
@@ -843,6 +995,7 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 			current_map = str(mm["map_name"])
 			confirmed_pos = Vector2i(int(mm["x"]), int(mm["y"]))
 			units.clear()
+			_end_npc_dialog() # a warp NPC or @load moves the player while a dialog is open
 			map_entered.emit(current_map, confirmed_pos)
 		return
 
@@ -886,6 +1039,18 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		return
 
 	if _dispatch_chat_packet(opcode, pkt):
+		return
+
+	if _dispatch_npc_packet(opcode, pkt):
+		return
+
+	if opcode == profile.get_opcode("ZC_RESTART_ACK"):
+		_on_restart_ack(pkt.size() >= 3 and pkt[2] == 1)
+		return
+
+	if opcode == profile.get_opcode("ZC_ACK_REQ_DISCONNECT"):
+		if _char_select_pending:
+			_on_restart_ack(false)
 		return
 
 	if opcode == profile.get_opcode("ZC_SKILLINFO_LIST"):

@@ -262,6 +262,32 @@ static func _register_combat_and_chat_packets(p: ProtocolProfile) -> void:
 	p.register_packet("ZC_BROADCAST", 0x009A, -1)
 	p.register_packet("ZC_BROADCAST2", 0x01C3, -1)
 	p.register_packet("ZC_NPC_CHAT", 0x02C1, -1)
+	_register_npc_dialog_packets(p)
+	# Character select from the game (clif_packetdb.hpp: 0x00b2 clif_parse_Restart; clif_charselectok).
+	p.register_packet("CZ_RESTART", 0x00B2, 3)
+	p.register_packet("ZC_RESTART_ACK", 0x00B3, 3)
+	p.register_packet("ZC_ACK_REQ_DISCONNECT", 0x018B, 4)
+
+
+## NPC talk: the same opcodes in both profiles (clif_packetdb.hpp, packets.hpp, packets_struct.hpp).
+static func _register_npc_dialog_packets(p: ProtocolProfile) -> void:
+	p.register_packet("CZ_CONTACTNPC", 0x0090, 7)
+	p.register_packet("CZ_CHOOSE_MENU", 0x00B8, 7)
+	p.register_packet("CZ_REQ_NEXT_SCRIPT", 0x00B9, 6)
+	p.register_packet("CZ_CLOSE_DIALOG", 0x0146, 6)
+	p.register_packet("CZ_INPUT_EDITDLG", 0x0143, 10)
+	p.register_packet("CZ_INPUT_EDITDLGSTR", 0x01D5, -1)
+	p.register_packet("ZC_SAY_DIALOG", 0x00B4, -1)
+	p.register_packet("ZC_WAIT_DIALOG", 0x00B5, 6)
+	p.register_packet("ZC_CLOSE_DIALOG", 0x00B6, 6)
+	p.register_packet("ZC_MENU_LIST", 0x00B7, -1)
+	p.register_packet("ZC_OPEN_EDITDLG", 0x0142, 6)
+	p.register_packet("ZC_OPEN_EDITDLGSTR", 0x01D4, 6)
+	p.register_packet("ZC_CLEAR_DIALOG", 0x08D6, 6)
+	# Not drawn yet: cut-in pictures, minimap marks and the text alignment of newer clients.
+	p.register_ignored_packet(0x01B3, 67)  # ZC_SHOW_IMAGE (cutin)
+	p.register_ignored_packet(0x0144, 23)  # ZC_COMPASS (viewpoint)
+	p.register_ignored_packet(0x0BA1, 3)   # ZC_DIALOG_TEXT_ALIGN (20211103)
 
 
 static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
@@ -279,7 +305,6 @@ static func _register_common_ignored_packets(p: ProtocolProfile) -> void:
 	p.register_ignored_packet(0x01D6, 4)   # ZC_MAPPROPERTY
 	p.register_ignored_packet(0x00BE, 5)   # ZC_STATUS_CHANGE
 	p.register_ignored_packet(0x013A, 4)   # ZC_ATTACK_RANGE
-	p.register_ignored_packet(0x00B6, 6)   # ZC_SPRITE_CHANGE
 	p.register_ignored_packet(0x01D7, 15)  # ZC_SPRITE_CHANGE2 (15 bytes for PACKETVER >= 20180704/20181121)
 	p.register_ignored_packet(0x090F, -1)  # ZC_NOTIFY_NEWENTRY10
 	p.register_ignored_packet(0x0B0A, -1)  # equipment item list before 20200723 (0x0B39 is decoded instead)

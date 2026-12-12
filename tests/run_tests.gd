@@ -47,6 +47,10 @@ func _init() -> void:
 	_test_auto_reconnect()
 	_test_generated_length_tables()
 	_test_unit_packets()
+	_test_npc_dialog()
+	_test_npc_look_family()
+	_test_server_version_line_hidden()
+	_test_character_select()
 	_test_sprite_sheet_validation()
 	_test_asset_cache()
 	_test_asset_cache_preload()
@@ -1090,6 +1094,183 @@ func _test_unit_packets() -> void:
 		_assert_eq(events[2], ["acted", 2000002, 17], "Player hit the monster")
 		_assert_eq(events[3], ["vanished", 501, 1], "Monster died")
 	_assert(not session.units.has(501), "Dead monster removed from session.units")
+
+
+## A 20211103 session that is in game (account 2000002), for the NPC and char-select tests.
+func _in_game_session(mock: MockTransport) -> GameSession:
+	var prof := ProtocolProfile.create_rathena_20211103_pinned()
+	var session := GameSession.new(prof, mock)
+	session.auto_select_single_server = false
+	session.begin_login("127.0.0.1", 6900, "fixture_user", "fixture_secret")
+	mock.push_server_bytes(_build_ac_accept_login_0ac4(2000002, 333, 444, 0, "127.0.0.1", 6121, "PinnedRO"))
+	session.connect_to_char_server(0)
+	var aid_echo := ByteWriter.new()
+	aid_echo.write_u32(2000002)
+	var combined := PackedByteArray()
+	combined.append_array(aid_echo.to_bytes())
+	combined.append_array(_build_hc_accept_enter_006b(prof, 150002, "PinnedNovice", 0, 12, 8, 250, 250, 90, 90, 3, "prontera.gat"))
+	mock.push_server_bytes(combined)
+	session.select_character(0)
+	mock.push_server_bytes(_build_hc_notify_zonesvr_0ac5(150002, "prontera.gat", "127.0.0.1", 5121))
+	mock.push_server_bytes(_build_zc_accept_enter_02eb(156, 191, 4))
+	return session
+
+
+static func _build_npc_text(opcode: int, npc_id: int, text: String) -> PackedByteArray:
+	var body := text.to_utf8_buffer()
+	body.append(0)
+	var w := ByteWriter.new()
+	w.write_u16(opcode)
+	w.write_u16(8 + body.size())
+	w.write_u32(npc_id)
+	w.write_bytes(body)
+	return w.to_bytes()
+
+
+static func _build_npc_id(opcode: int, npc_id: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(opcode)
+	w.write_u32(npc_id)
+	return w.to_bytes()
+
+
+func _test_npc_dialog() -> void:
+	var prof := ProtocolProfile.create_rathena_20211103_pinned()
+	_assert_eq(RAthenaPackets.encode_cz_contactnpc(prof, 110000005).size(), 7, "CZ_CONTACTNPC is 7 bytes")
+	_assert_eq(RAthenaPackets.encode_cz_choose_menu(prof, 5, 2).size(), 7, "CZ_CHOOSE_MENU is 7 bytes")
+	_assert_eq(RAthenaPackets.encode_cz_npc_id_only(prof, "CZ_REQ_NEXT_SCRIPT", 5).size(), 6, "CZ_REQ_NEXT_SCRIPT is 6 bytes")
+	_assert_eq(RAthenaPackets.encode_cz_npc_id_only(prof, "CZ_CLOSE_DIALOG", 5).size(), 6, "CZ_CLOSE_DIALOG is 6 bytes")
+	_assert_eq(RAthenaPackets.encode_cz_input_editdlg(prof, 5, -3).size(), 10, "CZ_INPUT_EDITDLG is 10 bytes")
+	var str_pkt := RAthenaPackets.encode_cz_input_editdlgstr(prof, 5, "abc")
+	_assert_eq(str_pkt.size(), 12, "CZ_INPUT_EDITDLGSTR: header 8 + text + NUL")
+	_assert_eq(str_pkt.decode_u16(2), 12, "CZ_INPUT_EDITDLGSTR length field")
+	_assert(not prof.is_ignored(0x00B6), "0x00B6 is ZC_CLOSE_DIALOG, decoded rather than ignored")
+	_assert_eq(str(RAthenaPackets.split_npc_menu("Yes:No:")), str(["Yes", "No"]), "Menu trailing colon")
+	_assert_eq(str(RAthenaPackets.split_npc_menu("A::C")), str(["A", "", "C"]), "Empty menu entry keeps its index")
+	_assert_eq(RAthenaPackets.npc_text_to_bbcode("[Kafra] ^0000FFHello^000000 there"),
+		"[lb]Kafra] [color=#0000ff]Hello[/color] there", "Script colours become BBCode")
+	_assert_eq(NpcDialog.display_name("Kafra Employee#prt1"), "Kafra Employee", "Hidden NPC name part removed")
+
+	var mock := MockTransport.new()
+	var session := _in_game_session(mock)
+	_assert_eq(session.state, GameSession.State.IN_GAME, "NPC test session is in game")
+	var events := []
+	session.npc_dialog.connect(func(ev): events.append(ev))
+
+	mock.sent_packets.clear()
+	session.talk_to_npc(110000005)
+	_assert_eq(mock.sent_packets.size(), 1, "Talking sends one packet")
+	if mock.sent_packets.size() == 1:
+		var talk: PackedByteArray = mock.sent_packets[0]
+		_assert_eq(talk.decode_u16(0), 0x0090, "Talk is CZ_CONTACTNPC")
+		_assert_eq(talk.decode_u32(2), 110000005, "Talk carries the NPC id")
+		_assert_eq(talk[6], 1, "Talk type is click")
+
+	var burst := PackedByteArray()
+	burst.append_array(_build_npc_text(0x00B4, 110000005, "[Kafra] Welcome!"))
+	burst.append_array(_build_npc_id(0x00B5, 110000005))
+	mock.push_server_bytes(burst)
+	_assert_eq(events.size(), 2, "Text and Next events")
+	if events.size() == 2:
+		_assert_eq(events[0]["type"], "text", "First event is text")
+		_assert_eq(events[0]["text"], "[Kafra] Welcome!", "Dialog text")
+		_assert_eq(events[1]["type"], "next", "Then a Next button")
+	_assert_eq(session.npc_dialog_id, 110000005, "Dialog belongs to the NPC")
+
+	mock.sent_packets.clear()
+	session.npc_next()
+	_assert(mock.sent_packets.size() == 1 and (mock.sent_packets[0] as PackedByteArray).decode_u16(0) == 0x00B9, "Next sends CZ_REQ_NEXT_SCRIPT")
+
+	mock.push_server_bytes(_build_npc_text(0x00B7, 110000005, "Save:Storage:Cancel:"))
+	_assert_eq(events[-1]["type"], "menu", "Menu event")
+	_assert_eq(str(events[-1]["options"]), str(["Save", "Storage", "Cancel"]), "Menu options")
+	mock.sent_packets.clear()
+	session.npc_choose(2)
+	_assert(mock.sent_packets.size() == 1 and (mock.sent_packets[0] as PackedByteArray)[6] == 2, "Choice 2 sent")
+
+	mock.push_server_bytes(_build_npc_id(0x00B6, 110000005))
+	_assert_eq(events[-1]["type"], "close", "Close button event")
+	mock.sent_packets.clear()
+	session.npc_close()
+	_assert(mock.sent_packets.size() == 1 and (mock.sent_packets[0] as PackedByteArray).decode_u16(0) == 0x0146, "Close sends CZ_CLOSE_DIALOG")
+	_assert_eq(events[-1]["type"], "end", "Closing ends the dialog")
+	_assert_eq(session.npc_dialog_id, 0, "No dialog open after close")
+
+	# The window follows the events.
+	var dlg := NpcDialog.new()
+	dlg._ready() # not in the tree here (nodes made in _init get no _ready)
+	dlg.handle_event({"type": "text", "npc_id": 7, "text": "^FF0000Hi^000000"})
+	dlg.handle_event({"type": "menu", "npc_id": 7, "options": ["One", "", "Three"]})
+	_assert(dlg.visible, "Dialog window opens on text")
+	_assert_eq(dlg.shown_text(), "Hi", "Window shows the text without colour codes")
+	_assert_eq(dlg.mode(), "menu", "Window shows the menu")
+	_assert_eq(str(dlg.menu_labels()), str(["One", "Three"]), "Empty menu entries are hidden")
+	dlg.handle_event({"type": "end", "npc_id": 7})
+	_assert(not dlg.visible, "Window closes on end")
+	dlg.free()
+
+
+func _test_server_version_line_hidden() -> void:
+	_assert(GameSession.is_server_version_line("rAthena Version Git Hash: 1c3305835acb"), "Git version line hidden")
+	_assert(GameSession.is_server_version_line("rAthena Version SVN: r17000"), "SVN version line hidden")
+	_assert(GameSession.is_server_version_line("Cannot determine SVN/Git version."), "Unknown version line hidden")
+	_assert(not GameSession.is_server_version_line("PinnedNovice : rAthena Version is cool"), "Player chat kept")
+	var mock := MockTransport.new()
+	var session := _in_game_session(mock)
+	var lines := []
+	session.chat_received.connect(func(_k, t): lines.append(t))
+	var w := ByteWriter.new()
+	var body := "rAthena Version Git Hash: abc123".to_utf8_buffer()
+	body.append(0)
+	w.write_u16(0x008E)
+	w.write_u16(4 + body.size())
+	w.write_bytes(body)
+	mock.push_server_bytes(w.to_bytes())
+	_assert_eq(lines.size(), 0, "Version line does not reach the chat box")
+
+
+func _test_npc_look_family() -> void:
+	_assert_eq(GameWorld.look_family(117), "npc", "4_F_KAFRA1 uses an npc sheet")
+	_assert_eq(GameWorld.look_family(10205), "npc", "Range 3 NPC class")
+	_assert_eq(GameWorld.look_family(45), "warp", "Warp portal")
+	_assert_eq(GameWorld.look_family(139), "hidden", "Hidden warp")
+	_assert_eq(GameWorld.look_family(32767), "hidden", "Invisible NPC")
+	_assert_eq(GameWorld.look_family(4008), "player", "Lord Knight look")
+	_assert_eq(GameWorld.look_family(7), "player", "Knight look")
+	_assert_eq(GameWorld.look_family(1002), "mob", "Poring look")
+	_assert_eq(GameWorld.look_family(20510), "mob", "Newer monster class")
+
+
+func _test_character_select() -> void:
+	var mock := MockTransport.new()
+	var session := _in_game_session(mock)
+	var refused := []
+	session.character_select_refused.connect(func(m): refused.append(m))
+	mock.sent_packets.clear()
+	session.request_character_select()
+	_assert(mock.sent_packets.size() == 1 and (mock.sent_packets[0] as PackedByteArray).decode_u16(0) == 0x00B2
+		and (mock.sent_packets[0] as PackedByteArray)[2] == 1, "Character select sends CZ_RESTART type 1")
+	var no := PackedByteArray([0xB3, 0x00, 0x00])
+	mock.push_server_bytes(no)
+	_assert_eq(refused.size(), 1, "Refused restart is reported")
+	_assert_eq(session.state, GameSession.State.IN_GAME, "Still in game after a refusal")
+	var lists := []
+	session.character_list_received.connect(func(chars): lists.append(chars.size()))
+	mock.sent_packets.clear()
+	session.request_character_select()
+	mock.push_server_bytes(PackedByteArray([0xB3, 0x00, 0x01]))
+	_assert_eq(mock.last_port, 6121, "Accepted restart reconnects to the char server")
+	_assert(mock.sent_packets.size() >= 2 and (mock.sent_packets[-1] as PackedByteArray).decode_u16(0) == 0x0065,
+		"Char server gets CH_ENTER again")
+	_assert(session.units.is_empty() and session.current_map == "", "Game state cleared for character select")
+	var aid_echo := ByteWriter.new()
+	aid_echo.write_u32(2000002)
+	var again := PackedByteArray()
+	again.append_array(aid_echo.to_bytes())
+	again.append_array(_build_hc_accept_enter_006b(session.profile, 150002, "PinnedNovice", 0, 12, 8, 250, 250, 90, 90, 3, "prontera.gat"))
+	mock.push_server_bytes(again)
+	_assert_eq(session.state, GameSession.State.CHAR_LIST_READY, "Back at the character list")
+	_assert_eq(lists, [1], "Character list shown (not auto-selected like a reconnect)")
 
 
 static func _fixture_sheet(color: Color) -> Dictionary:

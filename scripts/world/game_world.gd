@@ -18,8 +18,25 @@ var _units_root: Node3D = null
 const HIT_ACTIONS := [0, 4, 8, 9, 10]
 const DEATH_FADE_SECONDS := 1.6
 const PLAYER_LOOK_TYPES := [RAthenaPackets.UNIT_PC, RAthenaPackets.UNIT_NPC_PC_LOOK]
-const MOB_LOOK_TYPES := [RAthenaPackets.UNIT_MOB, RAthenaPackets.UNIT_NPC_MOB_LOOK, RAthenaPackets.UNIT_PET,
+const MOB_LOOK_TYPES := [RAthenaPackets.UNIT_MOB, RAthenaPackets.UNIT_PET,
 	RAthenaPackets.UNIT_HOMUN, RAthenaPackets.UNIT_MERC, RAthenaPackets.UNIT_ELEMENTAL]
+## Units the player can talk to by tapping them.
+const NPC_TYPES := [RAthenaPackets.UNIT_NPC, RAthenaPackets.UNIT_NPC_PC_LOOK, RAthenaPackets.UNIT_NPC_MOB_LOOK]
+## rAthena NPC sprite classes (src/map/npc.hpp e_job_types).
+const NPC_CLASS_WARP := 45          # JT_WARPNPC: drawn as a portal
+const NPC_CLASSES_HIDDEN := [111, 139, 32767]  # JT_HIDDEN_NPC, JT_HIDDEN_WARP_NPC, JT_INVISIBLE
+## A tap this close (in screen pixels) to an NPC's body or talk bubble talks to it instead of walking.
+const NPC_TAP_RADIUS_PX := 64.0
+## The talk bubble shows over NPCs within this many cells of the player.
+const TALK_ICON_CELLS := 5
+## rAthena answers a click from up to AREA_SIZE + 1 cells (npc_checknear, area_size 14). A tapped
+## NPC further away makes the player walk up first, then the talk starts by itself.
+const NPC_TALK_CELLS := 15
+const TALK_ICON_REFRESH_SEC := 0.2
+
+var _talk_icon_timer := 0.0
+## An NPC tapped from too far: talk once the player is close enough (0 = none).
+var _pending_talk_npc := 0
 
 @onready var camera_rig: CameraRig = $CameraRig
 @onready var player_actor: SpriteActor = $PlayerActor
@@ -113,6 +130,7 @@ var _joy_sent_msec := 0
 
 
 func step_move_from_joystick(stick: Vector2) -> void:
+	_pending_talk_npc = 0
 	if session == null or session.state != GameSession.State.IN_GAME or camera_rig == null:
 		return
 	var v := camera_rig.joystick_to_grid_step(stick, 1000)
@@ -165,6 +183,14 @@ static func _can_step(md: MapData, from: Vector2i, d: Vector2i) -> bool:
 func handle_screen_tap(screen_pos: Vector2) -> void:
 	if session == null or session.state != GameSession.State.IN_GAME:
 		return
+	if not ground_target_mode:
+		if session.npc_dialog_id != 0:
+			return # the dialog is open: the RO client ignores the world until it closes
+		var npc_id := npc_at_screen(screen_pos)
+		if npc_id != 0:
+			_talk_or_walk_to(npc_id)
+			return
+	_pending_talk_npc = 0
 	var hit_cell := _raycast_to_grid(screen_pos)
 	if hit_cell.x < 0 or hit_cell.y < 0:
 		return
@@ -326,26 +352,143 @@ func _on_unit_appeared(unit: Dictionary) -> void:
 		_units_root.add_child(actor)
 		_unit_actors[id] = actor
 		_apply_unit_look(actor, unit)
-	actor.set_actor_name(str(unit.get("name", "")))
+	var unit_name := str(unit.get("name", ""))
+	if int(unit.get("object_type", -1)) in NPC_TYPES:
+		unit_name = NpcDialog.display_name(unit_name)
+	actor.set_actor_name(unit_name)
 	actor.snap_to_cell(Vector2i(int(unit["x"]), int(unit["y"])))
 	actor.face_server_dir(int(unit.get("dir", 0)))
 
 
-## Picks the sprite for a unit by its object type: player sheets for players (and NPCs that
-## use a player look), monster sheets for monsters, pets, homunculi, mercenaries and
-## elementals (their job is a mob class id). Other NPCs keep the tinted placeholder.
+## Which sheet family a unit's class (job) id belongs to, as rAthena splits them:
+## "npc" for NPC sprite classes (npcdb_checkid), "player" for job classes, "mob" for the rest
+## (monster classes 1001-3999 and 20000+). "warp" and "hidden" are NPC classes with no sprite.
+static func look_family(job: int) -> String:
+	if job == NPC_CLASS_WARP:
+		return "warp"
+	if job in NPC_CLASSES_HIDDEN or job < 0:
+		return "hidden"
+	if (job > 44 and job < 126) or (job > 400 and job < 1000) or (job > 10000 and job < 20000):
+		return "npc"
+	if job < 45 or (job >= 4001 and job < 10000):
+		return "player"
+	return "mob"
+
+
+## Picks the sprite for a unit. Players use player sheets. Monsters, pets, homunculi, mercenaries
+## and elementals use mob sheets (their job is a mob class id). NPCs use the sheet family of
+## their class: rAthena sends NPCs with a player or monster look as plain NPC units (type 6)
+## too, so the class decides. Warps show a portal ring; hidden NPCs are not drawn.
 func _apply_unit_look(actor: SpriteActor, unit: Dictionary) -> void:
 	var job := int(unit.get("job", 0))
 	var object_type := int(unit.get("object_type", -1))
-	if object_type in PLAYER_LOOK_TYPES:
-		if not actor.apply_look(job, int(unit.get("sex", 0)), int(unit.get("head", 1)), maxi(int(unit.get("head_palette", 0)), 0)):
-			actor.set_placeholder_tint(Color(0.85, 0.95, 1.0))
-	elif object_type in MOB_LOOK_TYPES:
-		if not actor.apply_mob_look(job):
-			print("GameWorld: no sheet mob%d (%s); using the placeholder" % [job, str(unit.get("name", ""))])
-			actor.set_placeholder_tint(Color(1.0, 0.55, 0.5))
-	else:
-		actor.set_placeholder_tint(Color(1.0, 0.95, 0.6))
+	var family := "player" if object_type == RAthenaPackets.UNIT_PC else ("mob" if object_type in MOB_LOOK_TYPES else look_family(job))
+	match family:
+		"player":
+			if not actor.apply_look(job, int(unit.get("sex", 0)), int(unit.get("head", 1)), maxi(int(unit.get("head_palette", 0)), 0)):
+				actor.set_placeholder_tint(Color(0.85, 0.95, 1.0))
+		"mob":
+			if not actor.apply_mob_look(job):
+				print("GameWorld: no sheet mob%d (%s); using the placeholder" % [job, str(unit.get("name", ""))])
+				actor.set_placeholder_tint(Color(1.0, 0.55, 0.5))
+		"npc":
+			if not actor.apply_npc_look(job):
+				print("GameWorld: no sheet npc%d (%s); using the placeholder" % [job, str(unit.get("name", ""))])
+				actor.set_placeholder_tint(Color(1.0, 0.95, 0.6))
+		"warp":
+			actor.show_as_warp_portal()
+		_:
+			actor.visible = false
+
+
+## Cells between the player and a unit (the larger of the x and y distances, as rAthena counts).
+func _cells_to_unit(unit: Dictionary) -> int:
+	var me := player_actor.current_cell if player_actor != null else session.confirmed_pos
+	return maxi(absi(int(unit.get("x", 0)) - me.x), absi(int(unit.get("y", 0)) - me.y))
+
+
+## Talks to an NPC now when the server will accept it, or walks next to it first.
+func _talk_or_walk_to(npc_id: int) -> void:
+	var unit: Dictionary = session.units.get(npc_id, {})
+	if unit.is_empty():
+		return
+	if _cells_to_unit(unit) <= NPC_TALK_CELLS:
+		_pending_talk_npc = 0
+		session.talk_to_npc(npc_id)
+		return
+	var cell := Vector2i(int(unit["x"]), int(unit["y"]))
+	var md := MapData.current
+	if md != null:
+		cell = md.nearest_walkable(cell, 3)
+		if cell.x < 0:
+			return
+	_pending_talk_npc = npc_id
+	_show_target_marker(cell)
+	session.request_move(cell)
+
+
+func _process(delta: float) -> void:
+	if session == null or session.state != GameSession.State.IN_GAME:
+		return
+	_talk_icon_timer -= delta
+	if _talk_icon_timer > 0.0:
+		return
+	_talk_icon_timer = TALK_ICON_REFRESH_SEC
+	refresh_talk_icons()
+	if _pending_talk_npc != 0:
+		var unit: Dictionary = session.units.get(_pending_talk_npc, {})
+		if unit.is_empty():
+			_pending_talk_npc = 0
+		elif _cells_to_unit(unit) <= NPC_TALK_CELLS and session.npc_dialog_id == 0:
+			var id := _pending_talk_npc
+			_pending_talk_npc = 0
+			session.talk_to_npc(id)
+
+
+## Shows the talk bubble over each talkable NPC within TALK_ICON_CELLS (none while a dialog is open).
+func refresh_talk_icons() -> void:
+	for id in _unit_actors:
+		var actor = _unit_actors[id]
+		if not is_instance_valid(actor):
+			continue
+		var unit: Dictionary = session.units.get(id, {})
+		var talkable := not unit.is_empty() and int(unit.get("object_type", -1)) in NPC_TYPES \
+			and look_family(int(unit.get("job", 0))) not in ["warp", "hidden"]
+		var near := talkable and session.npc_dialog_id == 0 and _cells_to_unit(unit) <= TALK_ICON_CELLS
+		if near or actor.is_talk_icon_visible():
+			actor.set_talk_icon_visible(near)
+
+
+## The NPC whose body is drawn nearest a screen point (within NPC_TAP_RADIUS_PX), or 0.
+## Warps and hidden NPCs are not picked: tapping them walks there, as on the RO client.
+func npc_at_screen(screen_pos: Vector2) -> int:
+	if session == null or camera_rig == null or camera_rig.camera == null:
+		return 0
+	var cam := camera_rig.camera
+	var best_id := 0
+	var best_d := NPC_TAP_RADIUS_PX
+	for id in _unit_actors:
+		var actor = _unit_actors[id]
+		var unit: Dictionary = session.units.get(id, {})
+		if not is_instance_valid(actor) or not actor.visible or unit.is_empty():
+			continue
+		if not (int(unit.get("object_type", -1)) in NPC_TYPES):
+			continue
+		if look_family(int(unit.get("job", 0))) in ["warp", "hidden"]:
+			continue
+		# Test against the feet, the middle of the body and the talk bubble, whichever is closest.
+		var points: Array[Vector3] = [Vector3.ZERO, Vector3(0.0, 0.9, 0.0)]
+		if actor.is_talk_icon_visible():
+			points.append(actor.talk_icon_offset())
+		for off in points:
+			var p: Vector3 = actor.global_position + off
+			if cam.is_position_behind(p):
+				continue
+			var d := cam.unproject_position(p).distance_to(screen_pos)
+			if d < best_d:
+				best_d = d
+				best_id = int(id)
+	return best_id
 
 
 func _on_unit_moved(id: int, src: Vector2i, dst: Vector2i, speed_ms_per_cell: int) -> void:

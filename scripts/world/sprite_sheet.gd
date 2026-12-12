@@ -1,6 +1,6 @@
 class_name SpriteSheet
 extends RefCounted
-## A RO sprite sheet built by tools/assetgen (`sprite` for players, `mob` for monsters):
+## A RO sprite sheet built by tools/assetgen (`sprite` for players, `mob` for monsters, `npc` for NPCs):
 ## a PNG of equal cells plus JSON with the actions, directions, delays and the feet pixel.
 ## Shared by SpriteActor (3D world) and SpritePreview (character select / creation).
 ##
@@ -75,6 +75,13 @@ static func find_mob(mob_id: int) -> SpriteSheet:
 	var mob_stem := "mob%d" % mob_id
 	request_download(mob_stem)
 	return load_stem(mob_stem)
+
+
+## NPC sheet npc<id> (the NPC's sprite class from rAthena's npc.hpp, e.g. 117 = 4_F_KAFRA1). null if none.
+static func find_npc(npc_class: int) -> SpriteSheet:
+	var npc_stem := "npc%d" % npc_class
+	request_download(npc_stem)
+	return load_stem(npc_stem)
 
 
 ## Asks AssetCache to fetch or refresh a sheet. Returns its AssetCache.Status, or MISSING

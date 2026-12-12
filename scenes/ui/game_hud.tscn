@@ -137,8 +137,8 @@ text = "Cam"
 custom_minimum_size = Vector2(54, 54)
 layout_mode = 2
 size_flags_horizontal = 0
-theme_override_font_sizes/font_size = 11
-text = "Exit"
+theme_override_font_sizes/font_size = 10
+text = "Settings"
 
 [node name="TopRightCluster" type="VBoxContainer" parent="."]
 layout_mode = 1

@@ -9,6 +9,9 @@ extends Node
 ## Progress is by bytes. Only one map loads at a time; asking for another one cancels the first
 ## (its late downloads are ignored). Nothing is downloaded until a map is asked for.
 
+## map_failed reason when the resource server has no build of the map (Main then offers Unstuck).
+const NOT_ON_SERVER := "this map is not on the server yet"
+
 signal map_progress(map_name: String, done_bytes: int, total_bytes: int, stage: String)
 signal map_ready(map_name: String)
 signal map_failed(map_name: String, reason: String)
@@ -156,7 +159,7 @@ func _finish_offline(map_name: String, gen: int, reason: String) -> void:
 func _plan(map_name: String, gen: int) -> void:
 	var entry = _manifests["maps"].get("maps/" + map_name)
 	if typeof(entry) != TYPE_DICTIONARY:
-		map_failed.emit(map_name, "this map is not on the server yet")
+		map_failed.emit(map_name, NOT_ON_SERVER)
 		return
 	if int(entry.get("coord_version", -1)) != MapData.COORD_VERSION or int(entry.get("walk_version", -1)) != MapData.WALK_VERSION:
 		map_failed.emit(map_name, "the server's map was built for another app version")

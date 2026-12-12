@@ -301,8 +301,8 @@ the character list; and, once the scene tree is running, the joystick path from 
 
 The asset pipeline has its own Python tests. One compiles rathena's decryption code to check the port
 against it. The others build small `.spr`/`.act` files by hand and check the decoders, the head-on-body
-anchors, mirrored directions, the PNG output, and the `sprite` and `mob` commands end to end (missing
-sprites, `--sprite-names`, `--skip-existing`):
+anchors, mirrored directions, the PNG output, and the `sprite`, `mob` and `npc` commands end to end (missing
+sprites, `--sprite-names`, `--skip-existing`; `npc` also reads the real `rathena/src/map/npc.hpp`):
 
 ```bash
 python3 -m unittest discover -s tools/assetgen/tests -v
@@ -324,7 +324,9 @@ with a fake server). Run it again after changing the map format.
 The GDScript suite also covers the sheet checks and `AssetCache` with a fake resource client: a miss that
 waits for the manifest, a single download for repeated requests, a corrupt update rejected with the old copy
 kept, a good update replacing it, an incomplete pair never published, offline use, and a late download not
-replacing a newer character-creation choice. It writes a few `job999x_*` test sheets to `user://sprites/` and
+replacing a newer character-creation choice. It also covers NPC talk (packet sizes, a talk → text → Next →
+menu → Close run against a mock server, colour codes, the dialog window), which sheet family each unit class
+uses, and Character Select (refused, then accepted and back at the character list). It writes a few `job999x_*` test sheets to `user://sprites/` and
 removes them again.
 
 ---
@@ -440,8 +442,20 @@ On a physical Android phone, with the test server running:
    hitting it. With none near, "No monster nearby." appears.
 12. Menu → Inventory → a potion → **Quick slot 1** → the left potion button shows its name and count; tapping
    it drinks one and the count drops. An empty potion button opens the Inventory.
-13. Tap **Chat**, type a line, **Send**: it appears in the chat box (as the server echoes it), and other
-   players' lines and server announcements appear there too.
+13. The chat text field and **Send** are always under the chat box, faded. Tap the field: it lights up and the
+   keyboard opens. Type a line, **Send**: it appears in the chat box (as the server echoes it), and other
+   players' lines and server announcements appear there too. Tap open ground: the field fades again. The
+   server's "rAthena Version Git Hash: ..." line does not appear.
+14. In Prontera, with NPC sheets installed (section 10.5, "NPC sprites"): NPCs show their real sprites and
+   names (no `#...` part). Walk within 5 cells of one: a speech bubble appears over it. Tap the NPC or the
+   bubble: its dialog opens at the bottom of the screen. **Next**, menu choices and **Close** work, and a
+   number or text box appears where the script asks for one. Tapping an NPC that is out of range walks up to
+   it first and then opens the dialog. Warp portals are blue rings and are not talked to.
+15. Tap **Settings** (top left): your name, job, levels, HP/SP, zeny and map. **Character Select** returns to
+   the character list without logging in again; **Log Out** goes back to the login screen.
+16. Walk onto a map the resource server has not built yet: the loading screen keeps retrying and an
+   **Unstuck** button appears in the top right corner. It does not appear for other loading problems. Tap it:
+   the character goes to its save point and that map loads. This needs the server change in section 13.7.
 
 Record which steps ran on a real phone, which only in an emulator, and which are unverified.
 
@@ -698,7 +712,7 @@ because the app falls back to the colour-0 sheet when a colour sheet is missing.
 | Right colour in Create Character, default colour in game | The character's job has no colour sheets (only Novice was built). Run step 3 for that job. |
 | Right colour after a while, wrong at first | Normal on first use: the default sheet shows until the colour sheet has downloaded. |
 
-### 10.5 Monster sprites
+### 10.5 Monster and NPC sprites
 
 ```powershell
 # a few first, to check it works
@@ -741,6 +755,38 @@ Then build them with `--ids 1001 --sprite-names build/sprite_names.txt`.
 ~1,000 monsters take about an hour. Use `--ids` for the monsters on the maps you test first, and
 `--skip-existing` to resume.
 
+#### NPC sprites
+
+```powershell
+# the Kafra ladies first, to check it works
+python3 tools/assetgen/assetgen.py npc --client raw_assets --out build/sprites --ids 112-117
+# then all of them (resumable)
+python3 tools/assetgen/assetgen.py npc --client raw_assets --out build/sprites --skip-existing
+```
+
+This writes `npc<id>.png/.json`, where `<id>` is the NPC's sprite class (the number in a script line such as
+`prontera,146,89,6	script	Kafra Employee	117,{`). The ids and names come from rAthena's
+`rathena/src/map/npc.hpp` (`enum e_job_types`, about 1,300 `JT_` entries). `JT_4_F_KAFRA1` = 117 becomes
+`data\sprite\npc\4_f_kafra1.spr` + `.act`, which is how the client's own `jobname` Lua table maps them. So the
+client's Lua files (often compiled) are not needed. Warps (45), hidden NPCs (111, 139) and invisible ones
+(32767) have no sprite and are skipped.
+
+| Option | Default | What it does |
+|---|---|---|
+| `--ids all` | every `JT_` id with a sprite | `117`, `46-125` or `112,117` |
+| `--npc-hpp PATH` | `rathena/src/map/npc.hpp` | the header to read ids and names from |
+| `--sprite-names FILE` | none | `id sprite_name` lines, as for `mob`, for looks whose file name differs |
+| `--skip-existing` | off | carry on where an interrupted run stopped |
+
+`npc.hpp` lists looks from newer episodes too, so with an older kRO client many ids end as
+`MISSING <id> (<name>)`. That is expected and not a failure: only the NPCs on your maps matter. If one you
+need is missing, find its file with
+`python3 tools/assetgen/assetgen.py list --client raw_assets --ext spr --grep "sprite\npc\"` and add it to
+`--sprite-names`.
+
+NPCs that look like players (job ids such as 1-26 or 4001+) or monsters (1001+) use the player and
+monster sheets, so build those too (sections 10.4 and 10.5).
+
 ### 10.6 Copy the sheets to the Mac and build the APK (optional)
 
 **You no longer need this step.** With the resource server running (section 12), the app downloads the sheets
@@ -775,9 +821,11 @@ the real sheet as soon as it arrives, without a restart.
 | Unit (server object type) | Sheet it looks for | If none is found |
 |---|---|---|
 | Your character (and the character select / create previews) | `job<job>_<sex>_hair<head>`, then the Novice sheet (`job0`) with that hair, then any hair. Sex is the character's own (from the character list), or the account's on old packet versions. | the plain stand-in figure; "No sprite sheet yet" on the character screens |
-| Other players (`0`), NPCs with a player look (`1`) | same as your character | stand-in figure, light blue |
-| Monsters (`5`), pets (`7`), homunculi (`8`), mercenaries (`9`), elementals (`10`), NPCs with a monster look (`12`) | `mob<job id>` | stand-in figure, red, plus a `GameWorld: no sheet mob<id>` line in the log |
-| Other NPCs (`6`) | none yet (NPC sprite names come from the client's Lua tables) | stand-in figure, yellow |
+| Other players (`0`) | same as your character | stand-in figure, light blue |
+| Monsters (`5`), pets (`7`), homunculi (`8`), mercenaries (`9`), elementals (`10`) | `mob<job id>` | stand-in figure, red, plus a `GameWorld: no sheet mob<id>` line in the log |
+| NPCs (`6`, also `1` and `12`) | by the class (job) id, because rAthena sends NPCs with a player or monster look as type `6` too: NPC classes (45-125, 401-999, 10001-19999) use `npc<id>`; job classes (below 45, 4001-9999) use the player sheet; anything else uses `mob<id>` | stand-in figure, yellow, plus a `GameWorld: no sheet npc<id>` line in the log |
+| Warp portals (class 45) | none: a glowing blue ring on the ground | |
+| Hidden NPCs (classes 111, 139, 32767) | not drawn | |
 
 **Server packets the app now reads** (layouts checked against rAthena's `packets_struct.hpp` by compiling
 the structs: 108, 107 and 114 bytes at PACKETVER 20211103):
@@ -797,7 +845,8 @@ All units are cleared when you change maps.
 - **HP:** HP bars and damage numbers.
 - **Clicking monsters:** you can't tap a monster to attack it yet; the attack button attacks the nearest one.
 - **Player gear:** hats, weapons and hair colour on players.
-- **NPCs:** their own sprites.
+- **NPCs:** shops (buy/sell windows), cut-in pictures, the minimap marks scripts set (`viewpoint`) and the
+  Kafra storage window. NPC names keep the visible part before `#`.
 - **Walls:** with a map downloaded (section 13), units walk round walls along the server's path; without one
   they still walk in a straight line.
 
@@ -1369,8 +1418,8 @@ the next tile. A blocked tile slides to the neighbouring direction; a diagonal n
 
 **Camera.** By default it faces straight north with the player in the middle of the screen, looking down at
 50° in 3D perspective, as in the original client (it used to be turned 12°, which looked slanted).
-**By hand:** pinch two fingers on open ground to zoom, twist them to rotate the map (both at once work). The
-rotate buttons (above the skill buttons) turn it in 22.5° steps; **Camera** resets it to north. A one-finger tap
+**By hand:** pinch two fingers on open ground to zoom, twist them to rotate the map (both at once work).
+**Camera** resets it to north. (The `<` `>` rotate buttons under the minimap were removed.) A one-finger tap
 walks when the finger lifts (a finger that moved or stayed down over 0.6 s is not a tap), so starting a
 pinch never sends the character walking. On desktop: click walks, the mouse wheel zooms, right-drag rotates.
 Code: `GameHUD._on_world_tap_input()`.
@@ -1383,17 +1432,18 @@ downloaded shows the plain radar.
 **HUD layout** (1280×720 design size, wider screens stretch), modelled on modern mobile RO clients:
 
 - **Top left:** status card (level badge, name and job, HP/SP bars, map and cell), and under it a column of
-  round buttons: Menu, Skills, Cam (reset camera), Exit (log out).
+  round buttons: Menu, Skills, Cam (reset camera), Settings.
 - **Top right:** FPS/ping, minimap with + / −, map name.
 - **Bottom left:** joystick (240 px) and, beside it, the chat box: the last 6 lines on a see-through panel and a
-  round **Chat** button that opens a text field with **Send**.
+  text field with **Send** that are always shown (faded until the field is tapped; a tap on open ground fades
+  them again).
 - **Bottom right:** an attack button in the corner (navy glass, ice-blue rim and glow) with a crossed-swords icon
   (`assets/ui/icons/attack.svg`: "Crossed swords" by Lorc, https://game-icons.net, licensed
   [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); background removed, recoloured white with a dark
   outline. It is rendered at run time, so no import step; the export preset includes it),
   **6 skill buttons** on two rings of three around it (radius 120 / 192 px: left, diagonal, straight up;
   inner ring first), a **switch** button (`1-6` / `7-12`) that flips the six buttons between skill slots 1-6
-  and 7-12, **2 potion quick slots** left of the switch, and the camera-rotate buttons above. The buttons are made in
+  and 7-12, **2 potion quick slots** left of the switch. The buttons are made in
   code: `GameHUD._build_action_fan()` and `_build_chat_box()`.
 
 **Attack.** The attack button sends `0x0437` CZ_REQUEST_ACT with action 7 (keep attacking) at the nearest monster within
@@ -1406,7 +1456,44 @@ slots, like the skill slots, are kept in memory only and are empty after an app 
 **Chat.** Sending is `0x00F3` CZ_REQUEST_CHAT with `"<name> : <text>"` (rAthena drops a line that doesn't start
 with the character's own name). The chat box shows `0x008D` (others), `0x008E` (your own, echoed),
 `0x009A` / `0x01C3` (announcements, gold) and `0x02C1` (NPC chat, green). Whispers, party and guild chat are
-not done yet.
+not done yet. The line rAthena sends on entering the game, "rAthena Version Git Hash: ..." (or "SVN: r...",
+or "Cannot determine SVN/Git version."), is left out (`GameSession.is_server_version_line()`). To stop the
+server sending it at all, set `display_version: no` in `rathena/conf/battle/client.conf`.
+
+**NPC talk.** A speech bubble shows over each NPC within 5 cells (`GameWorld.TALK_ICON_CELLS`). Tapping an NPC
+(feet, body or bubble, within 64 px) sends `0x0090` CZ_CONTACTNPC. rAthena accepts a click from up to 15 cells
+(`area_size` 14 + 1). A tapped NPC further away makes the character walk up to it, and the talk starts by
+itself once it is within range. Joystick or a ground tap cancels that. While a dialog is open, ground taps
+do nothing, as on the RO client. The window (`scripts/ui/npc_dialog.gd`, bottom centre) follows the server:
+
+| Server packet | Window |
+|---|---|
+| `0x00B4` ZC_SAY_DIALOG | adds a line (`^RRGGBB` colour codes are shown in colour) |
+| `0x00B5` ZC_WAIT_DIALOG | **Next** → `0x00B9` CZ_REQ_NEXT_SCRIPT; the next line starts a new page |
+| `0x00B6` ZC_CLOSE_DIALOG | **Close** → `0x0146` CZ_CLOSE_DIALOG |
+| `0x00B7` ZC_MENU_LIST | one button per choice → `0x00B8` CZ_CHOOSE_MENU (1-based); **Cancel** sends 255 |
+| `0x0142` / `0x01D4` ZC_OPEN_EDITDLG / STR | number or text box → `0x0143` / `0x01D5` |
+| `0x08D6` ZC_CLEAR_DIALOG | clears the text |
+
+`0x00B6` used to be skipped as "ZC_SPRITE_CHANGE"; it is the dialog's close button. Cut-ins (`0x01B3`),
+`viewpoint` (`0x0144`) and `0x0BA1` (text alignment) are skipped. A map change or disconnect closes the window.
+While the window shows no button, **Close** stays available, so a script that ends without `close` can't trap
+the player.
+
+**Settings.** The top-left Settings button (it replaced Exit) opens `scripts/ui/settings_panel.gd`: name, job,
+base/job level, HP, SP, zeny and map with cell, then three buttons:
+- **Character Select** sends `0x00B2` CZ_RESTART type 1. rAthena answers `0x00B3` ZC_RESTART_ACK. With 1, the
+  app closes the map connection, logs in to the character server again with the same session keys
+  (`CH_ENTER`) and shows the character list. With 0 (or `0x018B`, refused because of `prevent_logout`
+  right after combat), a toast says to try again.
+- **Log Out** goes back to the login screen.
+- **Close** hides the panel.
+
+**Unstuck.** When the resource server has no build of the map you are on (`MapCache.NOT_ON_SERVER`), the
+loading screen retries every 5 s as before and also shows **Unstuck** in its top right corner. Any other
+loading problem (download error, bad files) does not show it. Unstuck sends the chat command `@load` (warp to
+save point). The server's warp then arrives as a normal map change and that map loads. If nothing happens
+within 8 s, a line under the button says the server did not move you. See section 13.7 for the server setting.
 
 **Theme.** `scripts/ui/rops_theme.gd` draws every screen in a dark "glass" style: see-through navy panels
 with a thin silver-blue rim, round HUD buttons, blue action buttons (`#266BD1`), an ice-blue accent
@@ -1439,3 +1526,23 @@ the least recently used other maps are removed above it; shared models stay).
   with MultiMesh (each object is a node sharing its model's meshes).
 - Download resume after an interrupted file (the server supports Range; the app re-downloads the file).
 - Terrain chunking and texture atlases; measured performance on a phone (download size, load time, frame rate).
+
+### 13.7 Let players use Unstuck (server setting)
+
+Unstuck sends `@load`, and rAthena lets only some player groups use it. Out of the box, normal accounts
+(group 0) can't, and the server then treats `@load` as an ordinary chat line. To allow it, on the EC2 server
+edit `rathena\conf\groups.yml`. In the entry `Id: 0` (`Name: Player`), add `load: true` under `Commands:`:
+
+```yaml
+  - Id: 0
+    Name: Player
+    Level: 0
+    Commands:
+      changedress: true
+      resurrect: true
+      load: true
+```
+
+Then restart the map server (or type `@reloadatcommand` as a GM). This lets every player warp to their save
+point at any time, like a free Butterfly Wing, so decide whether you want that on this server. Maps with the
+`nowarp` flag still refuse it.

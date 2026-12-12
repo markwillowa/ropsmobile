@@ -11,6 +11,11 @@ var _title: Label
 var _bar: ProgressBar
 var _percent: Label
 var _detail: Label
+## Top-right button shown only while the map is missing on the resource server (Main decides).
+var unstuck_button: Button
+var _unstuck_hint: Label
+
+signal unstuck_pressed()
 
 
 func _ready() -> void:
@@ -85,6 +90,38 @@ func _ready() -> void:
 	RopsTheme.outline_label(_detail, RopsTheme.COL_TEXT_LIGHT, 4)
 	box.add_child(_detail)
 
+	unstuck_button = Button.new()
+	unstuck_button.name = "UnstuckButton"
+	unstuck_button.text = "Unstuck"
+	unstuck_button.tooltip_text = "Go back to your save point"
+	unstuck_button.custom_minimum_size = Vector2(120, 48)
+	unstuck_button.add_theme_font_size_override("font_size", 16)
+	RopsTheme.style_primary_button(unstuck_button, 8)
+	unstuck_button.anchor_left = 1.0
+	unstuck_button.anchor_right = 1.0
+	unstuck_button.offset_left = -144.0
+	unstuck_button.offset_right = -24.0
+	unstuck_button.offset_top = 20.0
+	unstuck_button.offset_bottom = 68.0
+	unstuck_button.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	unstuck_button.visible = false
+	unstuck_button.pressed.connect(func(): unstuck_pressed.emit())
+	add_child(unstuck_button)
+
+	_unstuck_hint = Label.new()
+	_unstuck_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_unstuck_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_unstuck_hint.anchor_left = 1.0
+	_unstuck_hint.anchor_right = 1.0
+	_unstuck_hint.offset_left = -344.0
+	_unstuck_hint.offset_right = -24.0
+	_unstuck_hint.offset_top = 74.0
+	_unstuck_hint.offset_bottom = 140.0
+	_unstuck_hint.add_theme_font_size_override("font_size", 13)
+	RopsTheme.outline_label(_unstuck_hint, RopsTheme.COL_TEXT_LIGHT, 3)
+	_unstuck_hint.visible = false
+	add_child(_unstuck_hint)
+
 
 
 ## Shows the panel with a progress value from 0 to 1 (negative = still working, no number yet).
@@ -102,6 +139,21 @@ func show_progress(title: String, fraction: float, detail: String) -> void:
 
 func close() -> void:
 	visible = false
+	set_unstuck_visible(false)
+
+
+func set_unstuck_visible(shown: bool) -> void:
+	if unstuck_button != null:
+		unstuck_button.visible = shown
+		unstuck_button.disabled = false
+	set_unstuck_hint("")
+
+
+## A short line under the Unstuck button ("" hides it).
+func set_unstuck_hint(text: String) -> void:
+	if _unstuck_hint != null:
+		_unstuck_hint.text = text
+		_unstuck_hint.visible = not text.is_empty() and unstuck_button.visible
 
 
 ## Makes sure these sheets are on the device before a screen opens. Returns at once when they all

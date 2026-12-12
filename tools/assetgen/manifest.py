@@ -49,6 +49,8 @@ def sprite_type(stem: str) -> str:
         return "character_sprite"
     if stem.startswith("mob"):
         return "monster_sprite"
+    if stem.startswith("npc"):
+        return "npc_sprite"
     return "sprite"
 
 

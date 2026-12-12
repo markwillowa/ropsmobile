@@ -319,5 +319,86 @@ class MobCli(unittest.TestCase):
         self.assertIn("1 already there", r.stdout)
 
 
+NPC_HPP = """#define START_NPC_NUM 110000000
+
+enum e_job_types
+{
+	NPC_RANGE1_START = 44,
+	JT_WARPNPC,
+	JT_1_ETC_01,
+	JT_1_M_01, // a comment
+	JT_HIDDEN_WARP_NPC = 139,
+	NPC_RANGE2_START = 400,
+	JT_4_M_MUT2,
+	NPC_RANGE2_END,
+	JT_INVISIBLE = 32767,
+	JT_FAKENPC = -1
+};
+"""
+
+
+class NpcDb(unittest.TestCase):
+    def test_enum_values_and_skipped_looks(self):
+        from npcdb import read_npc_ids
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            (tmp / "npc.hpp").write_text(NPC_HPP, encoding="utf-8")
+            self.assertEqual(read_npc_ids(tmp / "npc.hpp"), {46: "1_etc_01", 47: "1_m_01", 401: "4_m_mut2"})
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_real_rathena_header(self):
+        from npcdb import read_npc_ids
+        hpp = TOOL.parent.parent / "rathena" / "src" / "map" / "npc.hpp"
+        if not hpp.exists():
+            self.skipTest("rathena checkout not present")
+        ids = read_npc_ids(hpp)
+        self.assertEqual(ids[117], "4_f_kafra1")
+        self.assertNotIn(45, ids)  # warp portal
+        self.assertNotIn(32767, ids)
+
+
+class NpcCli(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        spr, act = mob_files()
+        make_grf(self.tmp / "data.grf", {
+            "data\\sprite\\npc\\1_etc_01.spr": (spr, 0x01),
+            "data\\sprite\\npc\\1_etc_01.act": (act, 0x01),
+            "data\\sprite\\npc\\mut_x.spr": (spr, 0x01),
+            "data\\sprite\\npc\\mut_x.act": (act, 0x01),
+        })
+        (self.tmp / "data.ini").write_text("[Data]\n0=data.grf\n")
+        (self.tmp / "npc.hpp").write_text(NPC_HPP, encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_tool(self, *extra):
+        return subprocess.run([sys.executable, str(TOOL / "assetgen.py"), "npc", "--client", str(self.tmp),
+                               "--npc-hpp", str(self.tmp / "npc.hpp"), "--out", str(self.tmp / "out"), *extra],
+                              capture_output=True, text=True)
+
+    def test_builds_found_and_reports_missing(self):
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("MISSING 47 (1_m_01)", r.stderr)
+        self.assertIn("MISSING 401 (4_m_mut2)", r.stderr)
+        meta = json.loads((self.tmp / "out" / "npc46.json").read_bytes().decode("utf-8"))
+        self.assertEqual((meta["npc_id"], meta["sprite_name"]), (46, "1_etc_01"))
+        self.assertIn("idle", meta["actions"])
+        self.assertFalse((self.tmp / "out" / "npc45.json").exists())
+
+    def test_sprite_name_override_and_skip_existing(self):
+        (self.tmp / "names.txt").write_text("401 mut_x\n")
+        r = self.run_tool("--ids", "401", "--sprite-names", str(self.tmp / "names.txt"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.tmp / "out" / "npc401.png").exists())
+        r = self.run_tool("--ids", "46,401", "--sprite-names", str(self.tmp / "names.txt"), "--skip-existing")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("1 already there", r.stdout)
+        self.assertTrue((self.tmp / "out" / "npc46.png").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

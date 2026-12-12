@@ -61,6 +61,7 @@ func _ready() -> void:
 	loading_overlay = LoadingOverlay.new()
 	loading_overlay.name = "LoadingOverlay"
 	$UILayer.add_child(loading_overlay)
+	loading_overlay.unstuck_pressed.connect(_on_unstuck_pressed)
 	download_badge = DownloadBadge.new()
 	download_badge.name = "DownloadBadge"
 	download_badge.overlay = loading_overlay
@@ -142,6 +143,7 @@ func _connect_signals() -> void:
 	game_menu.unequip_item_requested.connect(func(idx: int): session.request_unequip_item(idx))
 	session.item_action_result.connect(func(ok: bool, msg: String): game_hud.show_toast(msg, not ok))
 	game_hud.disconnect_pressed.connect(_on_back_to_login)
+	game_hud.character_select_pressed.connect(session.request_character_select)
 	game_hud.reconnect_pressed.connect(_on_back_to_login)
 	game_hud.hotbar_skill_triggered.connect(_on_trigger_skill_cast)
 	game_hud.attack_pressed.connect(func():
@@ -405,9 +407,16 @@ func _download_map(map_id: String, gen: int) -> bool:
 			map_cache.cancel()
 			return false
 		if str(result[0]).is_empty():
+			loading_overlay.set_unstuck_visible(false)
 			return true
 		print("[MapCache] %s: %s" % [map_id, result[0]])
+		# A map the server has not built yet would keep the player here forever: offer Unstuck.
+		# It stays up through the retries and goes once the map loads or the player leaves.
+		var missing := str(result[0]) == MapCache.NOT_ON_SERVER
+		if missing != loading_overlay.unstuck_button.visible:
+			loading_overlay.set_unstuck_visible(missing)
 		if not await _wait_before_retry(title, "Could not load %s: %s" % [map_id, str(result[0])], gen):
+			loading_overlay.set_unstuck_visible(false)
 			return false
 	return false
 
@@ -421,6 +430,22 @@ func _wait_before_retry(title: String, reason: String, gen: int) -> bool:
 		if gen != _map_generation or session.state != GameSession.State.IN_GAME:
 			return false
 	return true
+
+
+## Unstuck (loading screen, map missing on the server): @load sends the character to its save
+## point. A warp arrives as a new map_entered, which starts loading that map instead.
+func _on_unstuck_pressed() -> void:
+	if session.state != GameSession.State.IN_GAME:
+		return
+	loading_overlay.unstuck_button.disabled = true
+	loading_overlay.set_unstuck_hint("Going to your save point...")
+	session.request_unstuck()
+	print("[Main] Unstuck: asked the server for the save point (%s)" % GameSession.UNSTUCK_COMMAND)
+	await get_tree().create_timer(8.0).timeout
+	# Still here: the server did not move us (the Player group may lack the load command).
+	if loading_overlay.visible and loading_overlay.unstuck_button.visible:
+		loading_overlay.unstuck_button.disabled = false
+		loading_overlay.set_unstuck_hint("The server did not move you. It has to allow @load for players (README).")
 
 
 func _on_skills_updated(skills: Array, skill_points: int) -> void:
@@ -445,3 +470,4 @@ func _show_only_screen(mode: String) -> void:
 	if mode != "in_game":
 		skills_panel.visible = false
 		game_menu.visible = false
+		game_hud.settings_panel.close()

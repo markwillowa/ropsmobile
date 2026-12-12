@@ -1017,3 +1017,127 @@ static func decode_chat(pkt: PackedByteArray, kind: String) -> Dictionary:
 	if text.is_empty() and raw.size() > 0:
 		text = raw.get_string_from_ascii()
 	return {"ok": true, "kind": kind, "gid": gid, "text": text.strip_edges()}
+
+
+# --- NPC dialogs (clif.cpp clif_scriptmes/next/close/menu/input, packets_struct.hpp) ---
+
+## CZ_CONTACTNPC type: 1 = click (talk). rAthena ignores other values.
+const NPC_CONTACT_CLICK := 1
+## CZ_CHOOSE_MENU value that cancels a menu (the script ends).
+const NPC_MENU_CANCEL := 255
+
+## 0x0090 CZ_CONTACTNPC <npc id>.L <type>.B
+static func encode_cz_contactnpc(profile: ProtocolProfile, npc_id: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_CONTACTNPC"))
+	w.write_u32(npc_id)
+	w.write_u8(NPC_CONTACT_CLICK)
+	return w.to_bytes()
+
+
+## 0x00B9 CZ_REQ_NEXT_SCRIPT and 0x0146 CZ_CLOSE_DIALOG: <npc id>.L
+static func encode_cz_npc_id_only(profile: ProtocolProfile, logical_name: String, npc_id: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode(logical_name))
+	w.write_u32(npc_id)
+	return w.to_bytes()
+
+
+## 0x00B8 CZ_CHOOSE_MENU <npc id>.L <choice>.B (1-based, 255 = cancel)
+static func encode_cz_choose_menu(profile: ProtocolProfile, npc_id: int, choice: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_CHOOSE_MENU"))
+	w.write_u32(npc_id)
+	w.write_u8(clampi(choice, 0, 255))
+	return w.to_bytes()
+
+
+## 0x0143 CZ_INPUT_EDITDLG <npc id>.L <value>.L (signed)
+static func encode_cz_input_editdlg(profile: ProtocolProfile, npc_id: int, value: int) -> PackedByteArray:
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_INPUT_EDITDLG"))
+	w.write_u32(npc_id)
+	w.write_u32(value & 0xFFFFFFFF)
+	return w.to_bytes()
+
+
+## Longest text sent to an NPC input box (rAthena reads up to CHATBOX_SIZE = 70 bytes).
+const NPC_INPUT_TEXT_MAX := 69
+
+## 0x01D5 CZ_INPUT_EDITDLGSTR <len>.W <npc id>.L <text>.?B (null-terminated)
+static func encode_cz_input_editdlgstr(profile: ProtocolProfile, npc_id: int, text: String) -> PackedByteArray:
+	var body := text.to_utf8_buffer()
+	if body.size() > NPC_INPUT_TEXT_MAX:
+		body = body.slice(0, NPC_INPUT_TEXT_MAX)
+	body.append(0)
+	var w := ByteWriter.new()
+	w.write_u16(profile.get_opcode("CZ_INPUT_EDITDLGSTR"))
+	w.write_u16(8 + body.size())
+	w.write_u32(npc_id)
+	w.write_bytes(body)
+	return w.to_bytes()
+
+
+## Any fixed NPC packet whose body is just <npc id>.L (ZC_WAIT_DIALOG, ZC_CLOSE_DIALOG,
+## ZC_OPEN_EDITDLG, ZC_OPEN_EDITDLGSTR, ZC_CLEAR_DIALOG). Returns { ok, npc_id }.
+static func decode_zc_npc_id(pkt: PackedByteArray) -> Dictionary:
+	if pkt.size() < 6:
+		return {"ok": false}
+	var r := ByteReader.new(pkt, 2)
+	return {"ok": true, "npc_id": r.read_u32()}
+
+
+## Variable NPC text packets <len>.W <npc id>.L <text>.?B: ZC_SAY_DIALOG (0x00B4) and
+## ZC_MENU_LIST (0x00B7). Returns { ok, npc_id, text }.
+static func decode_zc_npc_text(pkt: PackedByteArray) -> Dictionary:
+	if pkt.size() < 8:
+		return {"ok": false}
+	var r := ByteReader.new(pkt, 2)
+	var total := r.read_u16()
+	var npc_id := r.read_u32()
+	var raw := pkt.slice(8, mini(maxi(total, 8), pkt.size()))
+	var nul := raw.find(0)
+	if nul >= 0:
+		raw = raw.slice(0, nul)
+	var text := raw.get_string_from_utf8()
+	if text.is_empty() and raw.size() > 0:
+		text = raw.get_string_from_ascii()
+	return {"ok": true, "npc_id": npc_id, "text": text}
+
+
+## A script menu "Yes:No:" -> ["Yes", "No"]. The choice sent back is the 1-based index in this
+## list. An empty entry is kept (the RO client hides it but still counts it) so indexes match.
+## A trailing ':' adds no entry.
+static func split_npc_menu(menu: String) -> Array[String]:
+	var out: Array[String] = []
+	for part in menu.split(":", true):
+		out.append(part)
+	if out.size() > 1 and out[-1] == "":
+		out.pop_back()
+	return out
+
+
+## Script colour codes "^RRGGBB" -> BBCode for a RichTextLabel ("^000000" goes back to the
+## normal colour). Square brackets in the text are escaped first.
+static func npc_text_to_bbcode(text: String) -> String:
+	var src := text.replace("[", "[lb]")
+	var out := ""
+	var open := false
+	var i := 0
+	while i < src.length():
+		var ch := src[i]
+		if ch == "^" and i + 7 <= src.length() and src.substr(i + 1, 6).is_valid_hex_number(false):
+			var hex := src.substr(i + 1, 6).to_lower()
+			if open:
+				out += "[/color]"
+				open = false
+			if hex != "000000":
+				out += "[color=#%s]" % hex
+				open = true
+			i += 7
+			continue
+		out += ch
+		i += 1
+	if open:
+		out += "[/color]"
+	return out

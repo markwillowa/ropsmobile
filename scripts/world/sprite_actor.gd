@@ -48,7 +48,7 @@ var _path_times: Array[float] = []
 var _path_seg := 0
 var _path_t := 0.0
 
-var _look_kind := ""          # "player", "mob" or ""
+var _look_kind := ""          # "player", "mob", "npc" or ""
 var _look_args: Array = []
 var _watched: Array[String] = []
 
@@ -131,6 +131,114 @@ func apply_mob_look(mob_id: int) -> bool:
 	return _use_sheet(sheet)
 
 
+## Loads an NPC sheet (npc<class> from `assetgen.py npc`). Returns true when shown now.
+func apply_npc_look(npc_class: int) -> bool:
+	_look_kind = "npc"
+	_look_args = [npc_class]
+	var sheet := SpriteSheet.find_npc(npc_class)
+	var stems: Array[String] = ["npc%d" % npc_class]
+	_watch(stems, sheet)
+	return _use_sheet(sheet)
+
+
+## Speech bubble over an NPC the player is close to: tap it (or the NPC) to talk.
+var _talk_icon: Sprite3D = null
+static var _talk_texture: ImageTexture = null
+
+func set_talk_icon_visible(shown: bool) -> void:
+	if not shown and _talk_icon == null:
+		return
+	if _talk_icon == null:
+		_talk_icon = Sprite3D.new()
+		_talk_icon.name = "TalkIcon"
+		_talk_icon.texture = _make_talk_texture()
+		_talk_icon.pixel_size = 0.012
+		_talk_icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_talk_icon.no_depth_test = true
+		_talk_icon.render_priority = 2
+		_talk_icon.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+		add_child(_talk_icon)
+	_talk_icon.position = talk_icon_offset()
+	_talk_icon.visible = shown
+
+
+func is_talk_icon_visible() -> bool:
+	return _talk_icon != null and _talk_icon.visible
+
+
+## Where the bubble sits, above the name.
+func talk_icon_offset() -> Vector3:
+	var name_y := _name_label.position.y if _name_label != null else 1.95
+	return Vector3(0.0, name_y + 0.42, 0.0)
+
+
+## A white rounded speech bubble with three dots, drawn once and shared.
+static func _make_talk_texture() -> ImageTexture:
+	if _talk_texture != null:
+		return _talk_texture
+	var w := 56
+	var h := 48
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var body_h := 36
+	var edge := Color(0.05, 0.10, 0.20, 1.0)
+	var fill := Color(1, 1, 1, 0.97)
+	for y in range(h):
+		for x in range(w):
+			var inside := false
+			var near_edge := false
+			if y < body_h:
+				# rounded rectangle, radius 12
+				var r := 12.0
+				var cx := clampf(x, r, w - 1 - r)
+				var cy := clampf(y, r, body_h - 1 - r)
+				var d := Vector2(x - cx, y - cy).length()
+				inside = d <= r
+				near_edge = d > r - 2.5
+			else:
+				# tail: a small triangle under the middle
+				var t := y - body_h
+				inside = absi(x - w / 2) <= 9 - t
+				near_edge = absi(x - w / 2) > 9 - t - 2.5
+			if inside:
+				img.set_pixel(x, y, edge if near_edge else fill)
+	for k in range(3):
+		var dot_x := 16 + k * 12
+		for dy in range(-3, 4):
+			for dx in range(-3, 4):
+				if dx * dx + dy * dy <= 9:
+					img.set_pixel(dot_x + dx, 18 + dy, Color(0.15, 0.40, 0.85))
+	_talk_texture = ImageTexture.create_from_image(img)
+	return _talk_texture
+
+
+## A warp portal (rAthena's JT_WARPNPC): no sprite, a glowing ring on the ground instead,
+## as the RO client draws a light effect there.
+func show_as_warp_portal() -> void:
+	_look_kind = ""
+	if _sprite != null:
+		_sprite.visible = false
+	if _shadow != null:
+		_shadow.visible = false
+	if _name_label != null:
+		_name_label.visible = false
+	var ring := MeshInstance3D.new()
+	ring.name = "WarpPortal"
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.30
+	torus.outer_radius = 0.55
+	ring.mesh = torus
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.55, 0.85, 1.0, 0.75)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.emission_enabled = true
+	mat.emission = Color(0.45, 0.80, 1.0)
+	ring.material_override = mat
+	ring.position = Vector3(0.0, 0.05, 0.0)
+	add_child(ring)
+
+
 ## Remembers which sheets could still improve this look (all of them; the exact one may also be
 ## replaced by a newer version) and listens for them.
 func _watch(stems: Array[String], _current: SpriteSheet) -> void:
@@ -149,6 +257,8 @@ func _on_sprite_ready(sheet_stem: String) -> void:
 			sheet = SpriteSheet.find_player(int(_look_args[0]), int(_look_args[1]), int(_look_args[2]), int(_look_args[3]))
 		"mob":
 			sheet = SpriteSheet.find_mob(int(_look_args[0]))
+		"npc":
+			sheet = SpriteSheet.find_npc(int(_look_args[0]))
 	if sheet != null and sheet != _sheet:
 		var state := _anim_state
 		_use_sheet(sheet)
@@ -216,6 +326,8 @@ func _use_sheet(sheet: SpriteSheet) -> bool:
 	_sprite.offset = Vector2(sheet.cell.x * 0.5 - sheet.origin.x, sheet.origin.y - sheet.cell.y * 0.5)
 	_sprite.position = Vector3.ZERO
 	_name_label.position = Vector3(0.0, sheet.origin.y * _sprite.pixel_size + 0.3, 0.0)
+	if _talk_icon != null:
+		_talk_icon.position = talk_icon_offset()
 	_set_ro_frame(0)
 	return true
 

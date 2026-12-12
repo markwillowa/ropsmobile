@@ -6,7 +6,10 @@ extends Control
 
 signal skills_pressed()
 signal menu_pressed()
+## Log Out (from Settings or the reconnect panel): back to the login screen.
 signal disconnect_pressed()
+## Character Select (from Settings).
+signal character_select_pressed()
 signal reconnect_pressed()
 signal hotbar_skill_triggered(skill_id: int)
 signal attack_pressed()
@@ -28,11 +31,8 @@ var _potion_buttons: Array[Button] = []
 var _skill_page: int = 0
 var skill_switch_btn: Button = null
 var attack_btn: Button = null
-var orbit_left_btn: Button = null
-var orbit_right_btn: Button = null
 var chat_log_label: RichTextLabel = null
 var chat_input: LineEdit = null
-var chat_toggle_btn: Button = null
 var chat_send_btn: Button = null
 var _chat_lines: Array[String] = []
 var _toast_timer: float = 0.0
@@ -40,6 +40,8 @@ var _stick_dir := Vector2.ZERO
 var _ping_ms: int = 0
 var _camera_yaw_deg: float = 0.0
 var _last_cell := Vector2i(156, 191)
+var npc_dialog: NpcDialog = null
+var settings_panel: SettingsPanel = null
 
 @onready var status_card: PanelContainer = $TopLeftCluster/StatusCard
 @onready var level_badge: PanelContainer = $TopLeftCluster/StatusCard/Margin/HBox/BadgeCol/LevelBadge
@@ -82,6 +84,8 @@ var _last_cell := Vector2i(156, 191)
 func _ready() -> void:
 	_build_action_fan()
 	_build_chat_box()
+	_build_npc_dialog()
+	_build_settings_panel()
 	_add_world_tap_catcher()
 	_apply_theme()
 	_capture_edge_offsets()
@@ -91,9 +95,8 @@ func _ready() -> void:
 	menu_button.pressed.connect(func(): menu_pressed.emit())
 	skills_button.pressed.connect(func(): skills_pressed.emit())
 	cam_reset_button.pressed.connect(func(): camera_reset_requested.emit())
-	disconnect_button.pressed.connect(func(): disconnect_pressed.emit())
-	orbit_left_btn.pressed.connect(func(): camera_orbit_requested.emit(-22.5))
-	orbit_right_btn.pressed.connect(func(): camera_orbit_requested.emit(22.5))
+	# The old Exit button opens Settings (character details, Character Select, Log Out).
+	disconnect_button.pressed.connect(func(): settings_panel.open())
 	zoom_in_btn.pressed.connect(func(): minimap_widget.zoom_in())
 	zoom_out_btn.pressed.connect(func(): minimap_widget.zoom_out())
 	attack_btn.pressed.connect(func(): attack_pressed.emit())
@@ -120,6 +123,7 @@ func _ready() -> void:
 		disconnect_pressed.emit()
 	)
 
+	move_child(toast_panel, -1) # toasts show above Settings and the NPC dialog
 	ground_banner.visible = false
 	toast_panel.visible = false
 	reconnect_overlay.visible = false
@@ -148,6 +152,41 @@ func bind_session(game_session: GameSession) -> void:
 		_session.inventory_updated.connect(_refresh_potions)
 	if not _session.chat_received.is_connected(add_chat_line):
 		_session.chat_received.connect(add_chat_line)
+	npc_dialog.bind_session(_session)
+	settings_panel.bind_session(_session)
+	if not _session.character_select_refused.is_connected(_on_char_select_refused):
+		_session.character_select_refused.connect(_on_char_select_refused)
+
+
+func _on_char_select_refused(message: String) -> void:
+	settings_panel.char_select_refused()
+	show_toast(message, true)
+
+
+## Settings sits above every other HUD control (added last).
+func _build_settings_panel() -> void:
+	settings_panel = SettingsPanel.new()
+	settings_panel.name = "SettingsPanel"
+	add_child(settings_panel)
+	settings_panel.character_select_requested.connect(func(): character_select_pressed.emit())
+	settings_panel.logout_requested.connect(func(): disconnect_pressed.emit())
+
+
+## The NPC talk window: centred at the bottom, above the chat and the action buttons.
+func _build_npc_dialog() -> void:
+	npc_dialog = NpcDialog.new()
+	npc_dialog.name = "NpcDialog"
+	add_child(npc_dialog)
+	npc_dialog.anchor_left = 0.5
+	npc_dialog.anchor_right = 0.5
+	npc_dialog.anchor_top = 1.0
+	npc_dialog.anchor_bottom = 1.0
+	npc_dialog.offset_left = -300.0
+	npc_dialog.offset_right = 300.0
+	npc_dialog.offset_top = -330.0
+	npc_dialog.offset_bottom = -24.0
+	npc_dialog.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	npc_dialog.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 
 func _refresh_potions(_ignored: Array = []) -> void:
@@ -296,8 +335,6 @@ func _build_action_fan() -> void:
 	for i in range(GameSession.POTION_SLOTS):
 		var pos := center + Vector2(-330.0 - 62.0 * i, 34.0)
 		_potion_buttons.append(_make_round_button(anchor, "PotionSlot%d" % (i + 1), "+", POTION_SIZE, pos, 11))
-	orbit_left_btn = _make_round_button(anchor, "OrbitLeftBtn", "<", 42.0, center + Vector2(-74.0, -276.0), 16)
-	orbit_right_btn = _make_round_button(anchor, "OrbitRightBtn", ">", 42.0, center + Vector2(-24.0, -276.0), 16)
 	_refresh_switch_label()
 
 
@@ -398,41 +435,49 @@ func _build_chat_box() -> void:
 	row.add_theme_constant_override("separation", 6)
 	box.add_child(row)
 
-	chat_toggle_btn = Button.new()
-	chat_toggle_btn.name = "ChatButton"
-	chat_toggle_btn.text = "Chat"
-	chat_toggle_btn.custom_minimum_size = Vector2(48, 48)
-	chat_toggle_btn.add_theme_font_size_override("font_size", 11)
-	row.add_child(chat_toggle_btn)
-
 	chat_input = LineEdit.new()
 	chat_input.name = "ChatInput"
 	chat_input.placeholder_text = "Say something..."
 	chat_input.max_length = RAthenaPackets.CHAT_TEXT_MAX
 	chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	chat_input.custom_minimum_size = Vector2(0, 44)
-	chat_input.visible = false
 	row.add_child(chat_input)
 
 	chat_send_btn = Button.new()
 	chat_send_btn.name = "ChatSend"
 	chat_send_btn.text = "Send"
 	chat_send_btn.custom_minimum_size = Vector2(72, 44)
-	chat_send_btn.visible = false
 	row.add_child(chat_send_btn)
+	_chat_row = row
 
-	chat_toggle_btn.pressed.connect(func(): set_chat_input_open(not chat_input.visible))
 	chat_send_btn.pressed.connect(_submit_chat)
 	chat_input.text_submitted.connect(func(_t): _submit_chat())
+	chat_input.focus_entered.connect(_refresh_chat_row_look)
+	chat_input.focus_exited.connect(_refresh_chat_row_look)
+	_refresh_chat_row_look()
 
 
+## The text field and Send are always on screen. Until the field is tapped they are faded
+## (CHAT_IDLE_ALPHA) so they don't stand out; typing in it brings them to full strength.
+const CHAT_IDLE_ALPHA := 0.5
+var _chat_row: Control = null
+
+func _refresh_chat_row_look() -> void:
+	if _chat_row != null and chat_input != null:
+		_chat_row.modulate.a = 1.0 if chat_input.has_focus() else CHAT_IDLE_ALPHA
+
+
+## Focuses the chat field (open) or lets go of it (closed), which also hides the phone keyboard.
 func set_chat_input_open(open: bool) -> void:
-	chat_input.visible = open
-	chat_send_btn.visible = open
 	if open:
 		chat_input.grab_focus()
 	else:
 		chat_input.release_focus()
+	_refresh_chat_row_look()
+
+
+func is_chat_active() -> bool:
+	return chat_input != null and chat_input.has_focus()
 
 
 func _submit_chat() -> void:
@@ -499,6 +544,9 @@ var _right_dragging := false
 
 func _on_world_tap_input(event: InputEvent) -> void:
 	var origin := _tap_catcher.get_global_rect().position if _tap_catcher != null else Vector2.ZERO
+	if is_chat_active() and ((event is InputEventScreenTouch and event.pressed) \
+			or (event is InputEventMouseButton and event.pressed)):
+		set_chat_input_open(false) # a tap outside the chat fades it back
 	if event is InputEventScreenTouch:
 		var t := event as InputEventScreenTouch
 		var pos := origin + t.position
@@ -667,14 +715,10 @@ func _apply_theme() -> void:
 	RopsTheme.style_circle_action_button(zoom_in_btn, RopsTheme.COL_HUD_BG)
 	RopsTheme.style_circle_action_button(zoom_out_btn, RopsTheme.COL_HUD_BG)
 
-	RopsTheme.style_circle_action_button(orbit_left_btn, RopsTheme.COL_HUD_BG)
-	RopsTheme.style_circle_action_button(orbit_right_btn, RopsTheme.COL_HUD_BG)
 	RopsTheme.style_circle_action_button(attack_btn, Color(RopsTheme.COL_HEADER_BG, 0.85), RopsTheme.COL_ACCENT)
 	attack_btn.add_theme_stylebox_override("normal", _attack_style())
 	for b in _hotbar_buttons:
 		RopsTheme.style_circle_action_button(b, RopsTheme.COL_HUD_BG, Color(RopsTheme.COL_GOLD_BORDER, 0.45))
-	for btn in [chat_toggle_btn]:
-		RopsTheme.style_circle_action_button(btn, RopsTheme.COL_HUD_BG)
 	RopsTheme.style_circle_action_button(skill_switch_btn, RopsTheme.COL_HEADER_BG, RopsTheme.COL_ACCENT)
 	RopsTheme.style_primary_button(chat_send_btn, 8)
 

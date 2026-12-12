@@ -4,9 +4,9 @@ Runs on the server that holds the kRO client (`data.ini`, the GRFs, `data/`) and
 into files the Godot client can download. Python 3.8+ standard library only: copy this
 folder to the server and run it, nothing to install.
 
-**Status: steps 1, 2 and 4 of 4.** Reads and extracts client files, converts player and monster sprites
+**Status: steps 1, 2 and 4 of 4.** Reads and extracts client files, converts player, monster and NPC sprites
 (`.spr`/`.act` → PNG + JSON), and writes the manifests that `tools/resource_server` serves to the app
-(`manifest.py`; the `manifest` command, and automatically after `sprite`/`mob` into `build/sprites`). The full
+(`manifest.py`; the `manifest` command, and automatically after `sprite`/`mob`/`npc` into `build/sprites`). The full
 guide is in the main README, sections 10.3 to 10.8, 12 and 13. Maps: `map-info` inspects a map, `map` builds
 `build/maps/<map>/` (terrain GLB, walkability, objects, environment, minimap) and shared `build/models/*.glb`
 (code in `mapgen/`; formats and limits in README section 13).
@@ -61,6 +61,7 @@ Run from the repo root. `--client` is the folder that holds `data.ini` (`raw_ass
 | `sprite --client raw_assets --out DIR [--job 0\|1-6\|all] [--sex m,f] [--hair all\|1-5] [--skip-existing] [--body NAME]` | body + head sheets `job<j>_<m\|f>_hair<n>.png/.json` for `SpriteActor` and the character screens (README section 10.4) |
 | `jobs` | lists the job ids `sprite` knows and their Korean body sprite names (full table in README section 10.4) |
 | `mob --client raw_assets --out DIR [--ids all\|1002,1007] [--mob-db PATH ...] [--sprite-names FILE] [--skip-existing]` | monster sheets `mob<id>.png/.json` from rAthena's `mob_db.yml` (README section 10.5) |
+| `npc --client raw_assets --out DIR [--ids all\|112-117] [--npc-hpp PATH] [--sprite-names FILE] [--skip-existing]` | NPC sheets `npc<id>.png/.json`, ids and names from rAthena's `src/map/npc.hpp` (README section 10.5, "NPC sprites") |
 | `header FILE.grf ...` | raw GRF header (version, file count), works for any version |
 
 Filters: `--grep TEXT` (path substring, case-insensitive), `--glob PATTERN` (e.g. `"data\\sprite\\*.spr"`),
@@ -85,6 +86,10 @@ relative folder such as `--out build/sprites`.
 can't find as `MISSING <id> <AEGIS> (<name>)` at the end. Give the real names in a `--sprite-names` file of
 `id sprite_name` lines. Exit status is 1 if any sheet failed or none were written.
 
+`npc` reads `enum e_job_types` in `npc.hpp`: `JT_4_F_KAFRA1` (117) → `data\sprite\npc\4_f_kafra1.spr/.act`.
+Warps and hidden/invisible looks are skipped. Ids whose sprite the client lacks are listed as
+`MISSING <id> (<name>)` and don't count as a failure, since `npc.hpp` also lists newer episodes' NPCs.
+
 ## Modules
 
 | File | What it does |
@@ -94,6 +99,7 @@ can't find as `MISSING <id> <AEGIS> (<name>)` at the end. Give the real names in
 | `act.py` | `.act` → actions, frames, layers, anchors, delays (versions 1.x to 2.5) |
 | `rosprite.py` | draws layers (offset, mirror, scale, rotation, tint), head on body anchor, packs the sheet |
 | `mobdb.py` | Id / AegisName / Name from `mob_db.yml`, plus `--sprite-names` overrides |
+| `npcdb.py` | NPC sprite ids and names from rAthena's `npc.hpp` |
 | `pngio.py` | PNG writer (and a reader for the tests) |
 
 The `.spr`/`.act` layouts and the compositing rules follow roBrowserLegacy's `src/Loaders/Sprite.js`,

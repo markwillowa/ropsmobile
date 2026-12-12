@@ -12,6 +12,7 @@ Usage:
     python3 tools/assetgen/assetgen.py extract --client /path/to/kRO --grep "data\\prontera." --out /tmp/out
     python3 tools/assetgen/assetgen.py sprite  --client /path/to/kRO --out build/sprites
     python3 tools/assetgen/assetgen.py mob     --client /path/to/kRO --out build/sprites --ids 1002,1007
+    python3 tools/assetgen/assetgen.py npc     --client /path/to/kRO --out build/sprites --ids 117,118
     python3 tools/assetgen/assetgen.py manifest --dir build
     python3 tools/assetgen/assetgen.py map-info --client /path/to/kRO --map prontera
     python3 tools/assetgen/assetgen.py map      --client /path/to/kRO --map prontera --out build
@@ -39,6 +40,7 @@ from grf import GrfError, read_header  # noqa: E402
 from pngio import encode_png  # noqa: E402
 import manifest as manifest_mod  # noqa: E402
 from mobdb import read_mob_db, read_sprite_overrides  # noqa: E402
+from npcdb import read_npc_ids  # noqa: E402
 from rosprite import MOB_GROUP_NAMES, Part, build_sheet  # noqa: E402
 from spr import SprError, parse_spr  # noqa: E402
 
@@ -395,6 +397,64 @@ def cmd_mob(args) -> int:
     return 1 if failed or (not written and not skipped) else 0
 
 
+def cmd_npc(args) -> int:
+    """NPC sheets (body only) named npc<id>.png/.json, ids and names from rAthena's npc.hpp."""
+    hpp = Path(args.npc_hpp)
+    if not hpp.exists():
+        print(f"npc.hpp not found: {hpp} (pass --npc-hpp)", file=sys.stderr)
+        return 2
+    npcs = read_npc_ids(hpp)
+    if not npcs:
+        print(f"no JT_ entries found in {hpp}", file=sys.stderr)
+        return 2
+    overrides = read_sprite_overrides(Path(args.sprite_names)) if args.sprite_names else {}
+    wanted = sorted(set(_parse_hair(args.ids))) if args.ids != "all" else sorted(set(npcs) | set(overrides))
+    unknown = [i for i in wanted if i not in npcs and i not in overrides]
+    if unknown:
+        print(f"not an NPC sprite id in npc.hpp, skipped: {', '.join(map(str, unknown))}", file=sys.stderr)
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = skipped = failed = 0
+    missing = []
+    with _open(args) as fs:
+        for npc_id in wanted:
+            sprite = overrides.get(npc_id, npcs.get(npc_id))
+            if sprite is None:
+                continue
+            stem = f"npc{npc_id}"
+            if args.skip_existing and (out_dir / f"{stem}.json").exists() and (out_dir / f"{stem}.png").exists():
+                skipped += 1
+                continue
+            base = f"data\\sprite\\npc\\{sprite}"
+            if fs.resolve(base + ".spr") is None or fs.resolve(base + ".act") is None:
+                missing.append(f"{npc_id} ({sprite})")
+                continue
+            try:
+                body = _load_part(fs, base, True)
+                w, h, rgba, meta = build_sheet(body, None, group_names=MOB_GROUP_NAMES, head_dir_groups=frozenset())
+            except (SprError, ActError, GrfError, ValueError) as exc:
+                print(f"FAILED {npc_id} {sprite}: {exc}", file=sys.stderr)
+                failed += 1
+                continue
+            meta.update({"npc_id": npc_id, "sprite_name": sprite, "source": {"body": base}})
+            _write_sheet(out_dir, stem, encode_png(w, h, rgba), meta)
+            print(f"wrote {stem}.png  {sprite} ({w}x{h}, {meta['frame_count']} frames)")
+            written += 1
+    if missing:
+        print(f"no sprite in the client for {len(missing)} NPC look(s) (add them to --sprite-names if they matter):",
+              file=sys.stderr)
+        for line in missing:
+            print(f"  MISSING {line}", file=sys.stderr)
+    print(f"{written} NPC sheet(s) in {out_dir}"
+          + (f", {skipped} already there" if skipped else "")
+          + (f", {len(missing)} missing" if missing else "")
+          + (f", {failed} failed" if failed else ""))
+    if written:
+        _refresh_manifest(args, out_dir)
+    # Many JT_ ids are newer than a given client, so missing sprites alone are not a failure.
+    return 1 if failed or (not written and not skipped) else 0
+
+
 def cmd_header(args) -> int:
     """Print the raw header of single GRF files, even unsupported versions."""
     for p in args.files:
@@ -458,6 +518,18 @@ def main(argv=None) -> int:
                                           "is not the AegisName in lower case")
     p.add_argument("--skip-existing", action="store_true", help="leave sheets that are already in --out")
     p.add_argument("--no-manifest", action="store_true", help="do not refresh build/manifest.json afterwards")
+    p = sub.add_parser("npc", help="NPC sprite sheets for the app")
+    p.add_argument("--client", required=True)
+    p.add_argument("--data-ini", default="data.ini")
+    p.add_argument("--no-data-folder", action="store_true")
+    p.add_argument("--out", required=True, help="output folder, e.g. build/sprites")
+    p.add_argument("--npc-hpp", default="rathena/src/map/npc.hpp",
+                   help="rAthena's src/map/npc.hpp (NPC sprite ids, enum e_job_types)")
+    p.add_argument("--ids", default="all", help="NPC sprite ids: all, 117, 46-125 or 117,118")
+    p.add_argument("--sprite-names", help="file of 'id sprite_name' lines for NPC looks whose sprite file "
+                                          "is not the JT_ name in lower case")
+    p.add_argument("--skip-existing", action="store_true", help="leave sheets that are already in --out")
+    p.add_argument("--no-manifest", action="store_true", help="do not refresh build/manifest.json afterwards")
     p = sub.add_parser("manifest", help="rebuild the resource server manifests (build/manifest.json)")
     p.add_argument("--dir", default="build", help="resource root holding sprites/ (default build)")
     for cmd_name, helptext in (("map-info", "show a map's sizes, versions, models and missing files"),
@@ -479,7 +551,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     try:
         return {"info": cmd_info, "list": cmd_list, "extract": cmd_extract,
-                "sprite": cmd_sprite, "jobs": cmd_jobs, "mob": cmd_mob, "header": cmd_header,
+                "sprite": cmd_sprite, "jobs": cmd_jobs, "mob": cmd_mob, "npc": cmd_npc, "header": cmd_header,
                 "manifest": cmd_manifest, "map-info": cmd_map_info, "map": cmd_map}[args.cmd](args)
     except (ClientFsError, GrfError, SprError, ActError) as exc:
         print(f"error: {exc}", file=sys.stderr)
