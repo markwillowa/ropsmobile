@@ -30,6 +30,11 @@ func _ready() -> void:
 	var cfg_res := ProtocolProfile.load_with_config_file(LOCAL_CONFIG_PATH)
 	var profile: ProtocolProfile = cfg_res["profile"]
 	var endpoint: Dictionary = cfg_res["endpoint"]
+	var config_problem := ""
+	if not bool(cfg_res.get("ok", false)):
+		config_problem = str(cfg_res.get("error", "config problem"))
+		push_warning("Main: %s. Using built-in defaults. Copy config/local_server.example.cfg to %s (README section 3)."
+			% [config_problem, LOCAL_CONFIG_PATH])
 
 	_setup_resources(str(endpoint.get("host", "")))
 
@@ -46,6 +51,11 @@ func _ready() -> void:
 
 	login_screen.set_defaults(str(endpoint.get("host", "52.63.183.124")), int(endpoint.get("login_port", 6900)), profile)
 	_show_only_screen("login")
+	if not FileAccess.file_exists(LOCAL_CONFIG_PATH):
+		# Shown on screen too: on a phone there is no log to read.
+		login_screen.set_status("No config/local_server.cfg in this build: using built-in settings (README 3).", true)
+	elif not config_problem.is_empty():
+		login_screen.set_status("config/local_server.cfg: %s" % config_problem, true)
 
 
 ## Resource server (sprite downloads): [resources] in config/local_server.cfg. The host
@@ -68,6 +78,16 @@ func _setup_resources(default_host: String) -> void:
 	asset_cache.max_cache_bytes = maxi(int(res.get("max_cache_mb", 256)), 16) * 1024 * 1024
 	asset_cache.verbose = bool(res.get("verbose", false))
 	add_child(asset_cache)
+	_warn_if_resource_host_is_ip()
+
+
+## HTTPS certificates are issued for names, so a resource host given as an IP address always
+## fails the certificate check (the server logs "TLS handshake failed ... BAD_CERTIFICATE").
+func _warn_if_resource_host_is_ip() -> void:
+	if resource_client.is_enabled() and resource_client.scheme == "https" and resource_client.host.is_valid_ip_address():
+		push_warning(("[ResourceClient] Sprite downloads use https://%s, an IP address. HTTPS certificates are for "
+			+ "domain names, so downloads will fail. Set [resources] host to the certificate's domain in "
+			+ "config/local_server.cfg, or log in with the domain name (README 12.6).") % resource_client.host)
 
 
 ## The export already pins sensor-landscape via project settings; this repeats it
@@ -150,6 +170,7 @@ func _on_login_requested(host: String, port: int, username: String, password: St
 		resource_client.host = host.strip_edges()
 		asset_cache.server_changed()
 		print("[ResourceClient] Resource server %s" % resource_client.base_url())
+		_warn_if_resource_host_is_ip()
 	session.begin_login(host, port, username, password)
 
 

@@ -181,8 +181,23 @@ Two ways, both private-network only:
 
 1. **In the app:** on the login screen open **Settings** and enter the PC's LAN IP and port `6900`.
    This is saved on the phone (host, port and username only; passwords are never saved).
-2. **Baked into the APK:** copy `config/server_profile.example.cfg` to `config/local_server.cfg` and edit it.
-   This file is git-ignored and is included in the APK by the export preset (`include_filter`).
+2. **Baked into the APK:** copy the template to `config/local_server.cfg` and edit the copy, on the machine
+   that exports the APK:
+
+   ```powershell
+   Copy-Item config\local_server.example.cfg config\local_server.cfg
+   notepad config\local_server.cfg
+   ```
+
+   | File | In git? | Read by the app? |
+   |---|---|---|
+   | `config/local_server.example.cfg` | yes, the template with every setting explained | **never** |
+   | `config/local_server.cfg` | no, git-ignored, so `git pull` never overwrites it | yes, and the export adds it to the APK |
+
+   The app reads **only** `config/local_server.cfg`. A file with any other name (for example a renamed copy of the
+   template) is ignored. Without `local_server.cfg` the app runs on built-in defaults and the login screen says
+   "No config/local_server.cfg in this build". The template was called `server_profile.example.cfg` before
+   2026-12-12: if you copied it under that name, copy it again as `local_server.cfg`.
 
 ```ini
 [server]
@@ -1025,7 +1040,7 @@ load the server. Only the files listed in 12.1 are reachable. Do not open any ot
 
 ### 12.6 App configuration
 
-In `config/local_server.cfg` (copied from `config/server_profile.example.cfg`, included in the APK):
+In `config/local_server.cfg` (copied from `config/local_server.example.cfg`, included in the APK; see section 3):
 
 ```ini
 [resources]
@@ -1039,7 +1054,10 @@ timeout_s = 20
 verbose = false      ; true logs every download
 ```
 
-Without `local_server.cfg` the app uses these defaults with the login host. The same file works in the editor,
+Without `local_server.cfg` the app uses these defaults with the login host. If that host is an IP address,
+HTTPS downloads always fail (the certificate is for a name; the server log shows `TLS handshake failed ...
+BAD_CERTIFICATE`), and the app logs a warning saying so. Set `host` to the certificate's domain, or log in with
+the domain instead of the IP. The same file works in the editor,
 desktop builds and the APK.
 
 **In the app:** `Main` creates `ResourceClient` and `AssetCache`. Nothing is downloaded at start-up. When a
@@ -1085,6 +1103,7 @@ stay after the app restarts. They are removed only when the app is uninstalled o
 | `start.ps1`: `Resource server did not start (exit code N)` | The reason is in the log lines printed just above it. |
 | `/health` works on the server but not from your PC | Windows Firewall rule or security group (12.5). Test from your PC: `Test-NetConnection assets.example.com -Port 7338`. |
 | Godot: `[ResourceClient] ... TLS handshake failed` | The certificate is self-signed or issued for another name than `[resources] host`. |
+| Phone shows "Downloading sprite..." then "No sprite sheet yet", and the server log shows `TLS handshake failed from <phone IP>: ... BAD_CERTIFICATE` | The app connects by IP address. Set `[resources] host` to the domain in `config/local_server.cfg` on the machine that exports the APK (section 3) and export again, or log in with the domain. |
 | Godot: `[ResourceClient] ... connection refused or server unavailable` / `timed out` | Server not running or port blocked. The app keeps using sheets already on the phone. |
 | Godot: `[AssetCache] ...: invalid checksum` | The file changed after the manifest was written. Run `assetgen.py manifest --dir build`. |
 | `manifest: N incomplete pair(s) ... left out` | A sheet has only its PNG or only its JSON. Build it again with `sprite`/`mob`. |
