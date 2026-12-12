@@ -42,6 +42,12 @@ var _action_hold := false # keep the last frame (dead) instead of returning to i
 
 # What apply_look / apply_mob_look asked for, so a sheet that finishes downloading later can be
 # picked up. Only stems of the current look are watched, so an old download never wins.
+# Walking along a map path (MapData.find_path): world points and the time each segment takes.
+var _path_points: Array[Vector3] = []
+var _path_times: Array[float] = []
+var _path_seg := 0
+var _path_t := 0.0
+
 var _look_kind := ""          # "player", "mob" or ""
 var _look_args: Array = []
 var _watched: Array[String] = []
@@ -221,7 +227,9 @@ func set_actor_name(actor_name: String) -> void:
 
 func snap_to_cell(cell: Vector2i) -> void:
 	current_cell = cell
-	var world_pos := GridCoords.grid_to_world(cell.x, cell.y, 0.0)
+	_path_points.clear()
+	var md := MapData.current
+	var world_pos := md.cell_to_world(cell) if md != null else GridCoords.grid_to_world(cell.x, cell.y, 0.0)
 	global_position = world_pos
 	_move_start_world = world_pos
 	_move_target_world = world_pos
@@ -232,8 +240,32 @@ func snap_to_cell(cell: Vector2i) -> void:
 
 func walk_from_to(src: Vector2i, dst: Vector2i, speed_ms_per_cell: int = 150) -> void:
 	current_cell = dst
+	_path_points.clear()
+	var md := MapData.current
+	if md != null:
+		# Walk the cells the server walks (8 directions round walls), on the terrain's height.
+		var path := md.find_path(src, dst)
+		if path.size() >= 2:
+			var ms := float(maxi(speed_ms_per_cell, 50))
+			_path_points.append(global_position)
+			_path_times.clear()
+			for i in range(1, path.size()):
+				var c: Vector2i = path[i]
+				var prev: Vector3 = _path_points[_path_points.size() - 1]
+				var next := md.cell_to_world(c)
+				var cells := Vector2(next.x - prev.x, next.z - prev.z).length() / md.cell_size
+				_path_points.append(next)
+				_path_times.append(maxf(cells * ms / 1000.0, 0.02))
+			_path_seg = 0
+			_path_t = 0.0
+			_move_progress = 1.0
+			_walk_ms_per_cell = ms
+			_set_heading_to(_path_points[1])
+			if not (_anim_state == AnimState.ACTION and _action_hold):
+				_anim_state = AnimState.WALK
+			return
 	_move_start_world = global_position
-	_move_target_world = GridCoords.grid_to_world(dst.x, dst.y, 0.0)
+	_move_target_world = md.cell_to_world(dst) if md != null else GridCoords.grid_to_world(dst.x, dst.y, 0.0)
 	var cells := maxi(GridCoords.chebyshev_distance(src, dst), 1)
 	_move_duration = maxf((float(cells) * float(maxi(speed_ms_per_cell, 50))) / 1000.0, 0.12)
 	_move_progress = 0.0
@@ -255,10 +287,46 @@ func trigger_cast_effect(success: bool) -> void:
 		_cast_ring.visible = success
 
 
+func _set_heading_to(world_target: Vector3) -> void:
+	var step := Vector2(world_target.x - global_position.x, world_target.z - global_position.z)
+	if step.length() > 0.02:
+		_heading = step.normalized()
+		if absf(step.x) > 0.02:
+			_facing_left = step.x < 0.0
+
+
+func _follow_path(delta: float) -> void:
+	_path_t += delta
+	while _path_seg < _path_times.size() and _path_t >= _path_times[_path_seg]:
+		_path_t -= _path_times[_path_seg]
+		_path_seg += 1
+		if _path_seg < _path_times.size():
+			_set_heading_to(_path_points[_path_seg + 1])
+	if _path_seg >= _path_times.size():
+		global_position = _path_points[_path_points.size() - 1]
+		_path_points.clear()
+		if _cast_flash_timer <= 0.0 and _anim_state == AnimState.WALK:
+			_anim_state = AnimState.IDLE
+		return
+	var a: Vector3 = _path_points[_path_seg]
+	var b: Vector3 = _path_points[_path_seg + 1]
+	var p := a.lerp(b, _path_t / _path_times[_path_seg])
+	var md := MapData.current
+	if md != null:
+		p.y = md.height_at_world(p.x, p.z)
+	global_position = p
+
+
 func _process(delta: float) -> void:
-	if _move_progress < 1.0:
+	if not _path_points.is_empty():
+		_follow_path(delta)
+	elif _move_progress < 1.0:
 		_move_progress = minf(_move_progress + delta / _move_duration, 1.0)
-		global_position = _move_start_world.lerp(_move_target_world, _move_progress)
+		var p := _move_start_world.lerp(_move_target_world, _move_progress)
+		var md := MapData.current
+		if md != null:
+			p.y = md.height_at_world(p.x, p.z)
+		global_position = p
 		if _move_progress >= 1.0 and _cast_flash_timer <= 0.0 and _anim_state == AnimState.WALK:
 			_anim_state = AnimState.IDLE
 
@@ -269,7 +337,7 @@ func _process(delta: float) -> void:
 		if _cast_flash_timer <= 0.0:
 			if _cast_ring != null:
 				_cast_ring.visible = false
-			_anim_state = AnimState.WALK if _move_progress < 1.0 else AnimState.IDLE
+			_anim_state = AnimState.WALK if (_move_progress < 1.0 or not _path_points.is_empty()) else AnimState.IDLE
 
 	_update_sprite_frame(delta)
 
@@ -329,7 +397,7 @@ func _update_ro_frame() -> void:
 			if _action_hold:
 				_set_ro_frame(int(frames[frames.size() - 1]))
 				return
-			_anim_state = AnimState.WALK if _move_progress < 1.0 else AnimState.IDLE
+			_anim_state = AnimState.WALK if (_move_progress < 1.0 or not _path_points.is_empty()) else AnimState.IDLE
 			return
 		_set_ro_frame(int(frames[step]))
 		return

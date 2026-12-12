@@ -7,8 +7,9 @@ folder to the server and run it, nothing to install.
 **Status: steps 1, 2 and 4 of 4.** Reads and extracts client files, converts player and monster sprites
 (`.spr`/`.act` → PNG + JSON), and writes the manifests that `tools/resource_server` serves to the app
 (`manifest.py`; the `manifest` command, and automatically after `sprite`/`mob` into `build/sprites`). The full
-guide is in the main README, sections 10.3 to 10.8 and 12. Still to come: walkability (`.gat`) and maps
-(`.gnd`/`.rsw`/`.rsm` → `.glb`).
+guide is in the main README, sections 10.3 to 10.8, 12 and 13. Maps: `map-info` inspects a map, `map` builds
+`build/maps/<map>/` (terrain GLB, walkability, objects, environment, minimap) and shared `build/models/*.glb`
+(code in `mapgen/`; formats and limits in README section 13).
 
 ```bash
 python3 tools/assetgen/assetgen.py manifest --dir build

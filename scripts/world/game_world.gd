@@ -27,6 +27,12 @@ const MOB_LOOK_TYPES := [RAthenaPackets.UNIT_MOB, RAthenaPackets.UNIT_NPC_MOB_LO
 @onready var ground_mesh: MeshInstance3D = $GroundBody/GroundMesh
 @onready var props_root: Node3D = $PropsRoot
 @onready var target_marker: MeshInstance3D = $TargetMarker
+@onready var world_env: WorldEnvironment = $WorldEnvironment
+@onready var sun_light: DirectionalLight3D = $SunLight
+
+## The real map (terrain, objects, walkability), once downloaded. Until then the placeholder ground.
+var map_loader: MapLoader = null
+var _default_environment: Environment = null
 
 
 func _ready() -> void:
@@ -36,6 +42,11 @@ func _ready() -> void:
 	_units_root = Node3D.new()
 	_units_root.name = "Units"
 	add_child(_units_root)
+	map_loader = MapLoader.new()
+	map_loader.name = "Map"
+	add_child(map_loader)
+	if world_env != null:
+		_default_environment = world_env.environment
 	if camera_rig != null and player_actor != null:
 		camera_rig.set_target(player_actor, true)
 
@@ -93,10 +104,22 @@ func step_move_from_joystick(stick: Vector2) -> void:
 	var delta_cell := camera_rig.joystick_to_grid_step(stick, 3)
 	if delta_cell == Vector2i.ZERO:
 		return
-	# Map size is unknown until map files are loaded; 1024 is the protocol's limit.
-	var w := session.map_x_size if session.map_x_size > 0 else 1024
-	var h := session.map_y_size if session.map_y_size > 0 else 1024
-	var target := GridCoords.clamp_grid(session.confirmed_pos + delta_cell, w, h)
+	var md := MapData.current
+	var target: Vector2i
+	if md != null:
+		# Step back along the stick direction until the target is walkable (a wall or edge ahead).
+		target = Vector2i(-1, -1)
+		for k in [1.0, 0.67, 0.34]:
+			var step := Vector2i(roundi(delta_cell.x * k), roundi(delta_cell.y * k))
+			var c := GridCoords.clamp_grid(session.confirmed_pos + step, md.width, md.height)
+			if c != session.confirmed_pos and md.walkable(c):
+				target = c
+				break
+		if target.x < 0:
+			return
+	else:
+		# No map files: 1024 is the protocol's limit.
+		target = GridCoords.clamp_grid(session.confirmed_pos + delta_cell, 1024, 1024)
 	_show_target_marker(target)
 	session.request_move(target)
 
@@ -108,6 +131,11 @@ func handle_screen_tap(screen_pos: Vector2) -> void:
 	var hit_cell := _raycast_to_grid(screen_pos)
 	if hit_cell.x < 0 or hit_cell.y < 0:
 		return
+	var md := MapData.current
+	if md != null and not ground_target_mode:
+		hit_cell = md.nearest_walkable(hit_cell, 2) # tapping a wall walks next to it, as the RO client does
+		if hit_cell.x < 0:
+			return
 
 	_show_target_marker(hit_cell)
 	if ground_target_mode:
@@ -124,6 +152,13 @@ func _raycast_to_grid(screen_pos: Vector2) -> Vector2i:
 	var cam := camera_rig.camera
 	var ray_origin := cam.project_ray_origin(screen_pos)
 	var ray_dir := cam.project_ray_normal(screen_pos)
+	var md := MapData.current
+	if md != null:
+		var p = md.raycast(ray_origin, ray_dir)
+		if p == null:
+			return Vector2i(-1, -1)
+		var c := GridCoords.world_to_grid(p)
+		return c if md.in_bounds(c) else Vector2i(-1, -1)
 	if absf(ray_dir.y) < 0.0001:
 		return Vector2i(-1, -1)
 	var t := (GROUND_Y - ray_origin.y) / ray_dir.y
@@ -137,12 +172,17 @@ func _raycast_to_grid(screen_pos: Vector2) -> Vector2i:
 func _show_target_marker(cell: Vector2i) -> void:
 	if target_marker == null:
 		return
-	target_marker.global_position = GridCoords.grid_to_world(cell.x, cell.y, 0.03)
+	var h := MapData.current.height_at_cell(cell) if MapData.current != null else 0.0
+	target_marker.global_position = GridCoords.grid_to_world(cell.x, cell.y, h + 0.03)
 	target_marker.visible = true
 
 
-func _on_map_entered(_map_name: String, grid_pos: Vector2i) -> void:
+func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
 	_clear_units()
+	# A different map: drop the old one now (Main loads the new one with show_map()).
+	if map_loader != null and map_loader.map_name != _map_id(map_name):
+		map_loader.clear()
+		_use_placeholder_ground(true)
 	if session != null:
 		var job := int(session.player_stats.get("job", 0))
 		var hair := int(session.selected_character.get("head", 1))
@@ -158,7 +198,51 @@ func _on_map_entered(_map_name: String, grid_pos: Vector2i) -> void:
 	camera_rig.set_target(player_actor, true)
 	if target_marker != null:
 		target_marker.visible = false
-	_rebuild_plaza_around_spawn(grid_pos)
+	if MapData.current == null:
+		_rebuild_plaza_around_spawn(grid_pos)
+
+
+## "prontera.gat" -> "prontera": the name maps are stored under.
+static func _map_id(server_name: String) -> String:
+	return server_name.get_basename().to_lower()
+
+
+## Builds the downloaded map (user://maps/<map>) in the world. True when it is shown; false keeps
+## the placeholder ground. Re-places the player and units on the terrain afterwards.
+func show_map(server_map_name: String) -> bool:
+	var id := _map_id(server_map_name)
+	if map_loader.map_name == id and MapData.current != null:
+		return true
+	var ok := await map_loader.build(id, MapCache.map_dir(id))
+	if not ok:
+		map_loader.clear()
+		_use_placeholder_ground(true)
+		return false
+	_use_placeholder_ground(false)
+	if world_env != null and map_loader.environment != null:
+		world_env.environment = map_loader.environment
+	if session != null:
+		player_actor.snap_to_cell(session.confirmed_pos)
+	for id2 in _unit_actors:
+		var actor = _unit_actors[id2]
+		if is_instance_valid(actor):
+			actor.snap_to_cell(actor.current_cell)
+	return true
+
+
+func _use_placeholder_ground(on: bool) -> void:
+	if ground_body != null:
+		ground_body.visible = on
+		ground_body.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
+	if props_root != null:
+		props_root.visible = on
+		if not on:
+			for child in props_root.get_children():
+				child.queue_free()
+	if sun_light != null:
+		sun_light.visible = on
+	if on and world_env != null and _default_environment != null:
+		world_env.environment = _default_environment
 
 
 func _on_player_move_confirmed(src: Vector2i, dst: Vector2i, _move_start_time: int) -> void:

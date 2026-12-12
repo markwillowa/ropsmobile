@@ -1,0 +1,18 @@
+{
+ "category": "models",
+ "resources": {
+  "models/rsm_fc1a9d491d43a618": {
+   "bytes": 1464,
+   "files": [
+    {
+     "path": "models/rsm_fc1a9d491d43a618.glb",
+     "sha256": "a3ad08b6d46206314b2b8bc67b0f25ff293346a66f549cdc9c55a58e386d81cd",
+     "size": 1464
+    }
+   ],
+   "type": "model",
+   "version": "541aa659b51551d9"
+  }
+ },
+ "schema_version": 1
+}

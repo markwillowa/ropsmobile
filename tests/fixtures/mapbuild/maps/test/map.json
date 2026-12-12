@@ -1,0 +1,29 @@
+{
+ "map": "test",
+ "coord_version": 1,
+ "walk_version": 1,
+ "width": 4,
+ "height": 4,
+ "cell_size": 1.0,
+ "versions": {
+  "gat": 1.2,
+  "gnd": 1.7,
+  "rsw": 1.9
+ },
+ "requires": [
+  "models/rsm_fc1a9d491d43a618"
+ ],
+ "stats": {
+  "terrain_triangles": 10,
+  "walkable": 15,
+  "blocked": 1,
+  "water": 1,
+  "instances": 2,
+  "unique_models": 1,
+  "model_triangles": 2
+ },
+ "problems": {
+  "models": {},
+  "textures": []
+ }
+}

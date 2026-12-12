@@ -49,6 +49,8 @@ func _init() -> void:
 	_test_sprite_sheet_validation()
 	_test_asset_cache()
 	_test_asset_cache_preload()
+	_test_map_data()
+	_test_map_cache()
 	# Scene tests need the tree running (nodes added in _init get no _ready), so they run
 	# on the first frame and then print the summary.
 	process_frame.connect(_run_scene_tests, CONNECT_ONE_SHOT)
@@ -56,6 +58,7 @@ func _init() -> void:
 
 func _run_scene_tests() -> void:
 	await _test_joystick_moves_player()
+	await _test_map_loader()
 	_finish()
 
 
@@ -1211,6 +1214,145 @@ func _test_asset_cache_preload() -> void:
 	cache.forget(good)
 	cache.forget(bad)
 	cache.free()
+
+
+const MAP_FIXTURE := "res://tests/fixtures/mapbuild"
+
+
+func _test_map_data() -> void:
+	var md := MapData.load_file(MAP_FIXTURE + "/maps/test/walk.bin", "test")
+	_assert(md != null, "walk.bin from the map builder loads")
+	if md == null:
+		return
+	_assert_eq(Vector2i(md.width, md.height), Vector2i(4, 4), "Map size from walk.bin")
+	_assert(md.walkable(Vector2i(0, 0)), "Plain cell is walkable")
+	_assert(not md.walkable(Vector2i(3, 3)), "GAT type 1 is blocked")
+	_assert(md.walkable(Vector2i(0, 3)), "GAT type 3 (water) is walkable")
+	_assert(not md.walkable(Vector2i(4, 0)) and not md.walkable(Vector2i(-1, 0)), "Outside the map is blocked")
+	_assert(absf(md.height_at_cell(Vector2i(2, 1)) - 2.0) < 0.001, "Raised cell is 2 cells up (+Y)")
+	_assert(absf(md.height_at_cell(Vector2i(0, 0))) < 0.001, "Flat cell is at 0")
+	var centre := md.cell_to_world(Vector2i(2, 1))
+	_assert(centre.is_equal_approx(Vector3(2.5, 2.0, -1.5)), "Cell centre matches GridCoords on the terrain")
+	_assert(absf(md.height_at_world(centre.x, centre.z) - 2.0) < 0.001, "Height at a world point")
+	var hit = md.raycast(Vector3(2.5, 20.0, -1.5), Vector3.DOWN)
+	_assert(hit != null and absf((hit as Vector3).y - 2.0) < 0.05, "Tap ray meets the raised cell on top")
+	var path := md.find_path(Vector2i(2, 3), Vector2i(3, 2))
+	_assert_eq(path, [Vector2i(2, 3), Vector2i(2, 2), Vector2i(3, 2)] as Array[Vector2i],
+		"No diagonal past a blocked corner (rAthena rule)")
+	_assert_eq(md.find_path(Vector2i(0, 0), Vector2i(3, 3)).size(), 0, "No path into a blocked cell")
+	_assert_eq(md.find_path(Vector2i(0, 0), Vector2i(2, 2)).size(), 3, "Diagonal path across open cells")
+	_assert_eq(GridCoords.chebyshev_distance(md.nearest_walkable(Vector2i(3, 3)), Vector2i(3, 3)), 1,
+		"Nearest walkable cell next to a wall")
+	_assert(MapData.from_bytes(PackedByteArray([1, 2, 3])) == null, "Broken walk.bin is refused")
+
+
+func _test_map_cache() -> void:
+	var client := FakeResourceClient.new()
+	var rels := ["maps/manifest.json", "models/manifest.json"]
+	var maps_manifest = JSON.parse_string(FileAccess.get_file_as_string(MAP_FIXTURE + "/maps/manifest.json"))
+	var models_manifest = JSON.parse_string(FileAccess.get_file_as_string(MAP_FIXTURE + "/models/manifest.json"))
+	var entry: Dictionary = maps_manifest["resources"]["maps/test"]
+	var model_rel := ""
+	for f in entry["files"]:
+		rels.append(str(f["path"]))
+	for req in entry["requires"]:
+		for f in models_manifest["resources"][req]["files"]:
+			rels.append(str(f["path"]))
+			model_rel = str(f["path"])
+	for rel in rels:
+		client.files[rel] = FileAccess.get_file_as_bytes(MAP_FIXTURE + "/" + rel)
+	_remove_tree("user://maps/test")
+	if FileAccess.file_exists("user://" + model_rel):
+		DirAccess.remove_absolute("user://" + model_rel)
+
+	var cache := MapCache.new()
+	cache.client = client
+	cache.setup_storage()
+	var events: Array = []
+	cache.map_ready.connect(func(n): events.append(["ready", n]))
+	cache.map_failed.connect(func(n, r): events.append(["failed", n, r]))
+	var progress: Array = []
+	cache.map_progress.connect(func(_n, d, t, _s): progress.append([d, t]))
+	cache.request_map("test")
+	client.flush()
+	_assert_eq(events, [["ready", "test"]], "Map downloaded and verified")
+	_assert(cache.is_installed("test"), "Map marked installed")
+	_assert(FileAccess.file_exists("user://maps/test/terrain.glb") and FileAccess.file_exists("user://" + model_rel),
+		"Map files and shared model in user://")
+	var last: Array = progress[progress.size() - 1] if not progress.is_empty() else [0, -1]
+	_assert(last[1] > 0 and last[0] == last[1], "Byte progress reaches the total")
+
+	var fetched_before: int = client.fetch_count.get("maps/test/terrain.glb", 0)
+	events.clear()
+	cache.request_map("test")
+	client.flush()
+	_assert_eq(events, [["ready", "test"]], "Cached map reused")
+	_assert_eq(int(client.fetch_count.get("maps/test/terrain.glb", 0)), fetched_before, "Cached map not downloaded again")
+
+	events.clear()
+	cache.request_map("nowhere")
+	client.flush()
+	_assert(events.size() == 1 and events[0][0] == "failed", "Unknown map fails clearly")
+
+	# offline: the server is off, the installed copy still opens
+	client.enabled = false
+	events.clear()
+	cache.request_map("test")
+	_assert_eq(events, [["ready", "test"]], "Installed map opens offline")
+	client.enabled = true
+
+	# a corrupt download fails and keeps the good copy
+	_remove_tree("user://maps/test")
+	client.files["maps/test/walk.bin"] = PackedByteArray([0, 1, 2])
+	cache._verified.clear()
+	events.clear()
+	cache.request_map("test")
+	client.flush()
+	_assert(events.size() == 1 and events[0][0] == "failed", "Corrupt map file rejected")
+	_assert(not cache.is_installed("test"), "Map with a bad file is not installed")
+	_remove_tree("user://maps/test")
+	if FileAccess.file_exists("user://" + model_rel):
+		DirAccess.remove_absolute("user://" + model_rel)
+	cache.free()
+
+
+static func _remove_tree(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for f in dir.get_files():
+		dir.remove(f)
+	DirAccess.remove_absolute(path)
+
+
+func _test_map_loader() -> void:
+	var loader := MapLoader.new()
+	root.add_child(loader)
+	var ok: bool = await loader.build("test", MAP_FIXTURE + "/maps/test", MAP_FIXTURE + "/models")
+	_assert(ok, "MapLoader builds the generated map")
+	if ok:
+		_assert(MapData.current != null and MapData.current.map_name == "test", "MapData.current is the loaded map")
+		var terrain := loader.get_node_or_null("Terrain")
+		_assert(terrain != null and not terrain.find_children("*", "MeshInstance3D", true, false).is_empty(),
+			"Terrain GLB loaded at run time")
+		var objects := loader.get_node_or_null("Objects")
+		_assert(objects != null and objects.get_child_count() == 2, "Both object instances placed")
+		if objects != null and objects.get_child_count() == 2:
+			var o2 := (objects.get_child(1) as Node3D).position
+			_assert(o2.is_equal_approx(Vector3(2.4, 0.0, -2.4)), "Object placed at its RSW position (map centre + offset)")
+			var meshes := objects.get_child(0).find_children("*", "MeshInstance3D", true, false)
+			_assert(not meshes.is_empty(), "Model GLB has its mesh")
+		_assert(loader.environment != null, "Map environment built")
+		var actor := SpriteActor.new()
+		root.add_child(actor)
+		actor.snap_to_cell(Vector2i(2, 1))
+		_assert(absf(actor.global_position.y - 2.0) < 0.001, "A unit stands on the terrain height")
+		actor.walk_from_to(Vector2i(2, 1), Vector2i(0, 0), 100)
+		_assert(not actor._path_points.is_empty(), "A walk follows the map path")
+		actor.queue_free()
+	loader.clear()
+	_assert(MapData.current == null, "Leaving the map clears MapData.current")
+	loader.queue_free()
 
 
 ## The joystick path end to end: a stick vector reaches GameWorld, which sends CZ_REQUEST_MOVE.

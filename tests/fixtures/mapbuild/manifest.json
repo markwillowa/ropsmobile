@@ -1,0 +1,16 @@
+{
+ "categories": {
+  "maps": {
+   "count": 1,
+   "manifest": "maps/manifest.json",
+   "sha256": "3b03de7c97bd8bb5c19191f988d372695c04e9e9bb0af4037886b5e0528f1c1c"
+  },
+  "models": {
+   "count": 1,
+   "manifest": "models/manifest.json",
+   "sha256": "262e6ce8faa6efbea3946d88d0fe4a356867d4d74ced447f48746345e8f99779"
+  }
+ },
+ "generated_at": 1797061315,
+ "schema_version": 1
+}

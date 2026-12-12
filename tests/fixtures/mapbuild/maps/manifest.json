@@ -1,0 +1,48 @@
+{
+ "category": "maps",
+ "resources": {
+  "maps/test": {
+   "bytes": 4656,
+   "coord_version": 1,
+   "files": [
+    {
+     "path": "maps/test/environment.json",
+     "sha256": "ba39196d64b957c074d56a868660f14f7341c563bd29cfb1fd43ddbff9329e90",
+     "size": 585
+    },
+    {
+     "path": "maps/test/map.json",
+     "sha256": "8ab5fbc54ea247887401ad6bb5311db7be3cc0d521522cce39d5b03374d98a2c",
+     "size": 422
+    },
+    {
+     "path": "maps/test/minimap.png",
+     "sha256": "f33bee0485d2bb85bb13cbd1e888e314e834e34742f029787e18e3f7fdea4001",
+     "size": 85
+    },
+    {
+     "path": "maps/test/objects.json",
+     "sha256": "be6dbcedad62439032f6914707d2721ddc9b4d2ecf37ee256969424bca4fca4e",
+     "size": 332
+    },
+    {
+     "path": "maps/test/terrain.glb",
+     "sha256": "a440ec88797c905114288e204e46e9b753b579a8b7581d9d567a862e4a912b8a",
+     "size": 2940
+    },
+    {
+     "path": "maps/test/walk.bin",
+     "sha256": "9eacdaec027ecd926380db75e4456a9f245ba70b96d83313fe105f2ae942f7b6",
+     "size": 292
+    }
+   ],
+   "requires": [
+    "models/rsm_fc1a9d491d43a618"
+   ],
+   "type": "map",
+   "version": "fa67101f8c99c5cc",
+   "walk_version": 1
+  }
+ },
+ "schema_version": 1
+}

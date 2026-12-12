@@ -10,6 +10,8 @@ var asset_cache: AssetCache
 var _resource_host_override := ""
 var _preload_mode := "all"
 var loading_overlay: LoadingOverlay
+var map_cache: MapCache
+var _map_generation := 0
 var download_badge: DownloadBadge
 var _pending_ground_skill_id: int = 0
 
@@ -121,6 +123,11 @@ func _setup_resources(default_host: String) -> void:
 	_preload_mode = str(res.get("preload", "all")).to_lower()
 	asset_cache.verbose = bool(res.get("verbose", false))
 	add_child(asset_cache)
+	map_cache = MapCache.new()
+	map_cache.name = "MapCache"
+	map_cache.client = resource_client
+	map_cache.max_cache_mb = maxi(int(res.get("max_map_cache_mb", 0)), 0)
+	add_child(map_cache)
 	_warn_if_resource_host_is_ip()
 
 
@@ -310,16 +317,80 @@ func _on_character_list_received(characters: Array) -> void:
 	_show_only_screen("char_select")
 
 
+## Before the world shows: the player's sprite, then the map (downloaded on demand from the resource
+## server, then built). A newer map change while this runs makes it stop (_map_generation).
 func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
+	_map_generation += 1
+	var gen := _map_generation
+	var title := "Entering %s" % map_name.get_basename()
 	var ch := session.selected_character
 	var sex := int(ch.get("sex", -1))
 	await loading_overlay.load_stems(SpriteSheet.player_wanted_stems(int(session.player_stats.get("job", ch.get("job", 0))),
-		sex if sex >= 0 else session.sex, int(ch.get("head", 1)), maxi(int(ch.get("headpalette", 0)), 0)), "Entering %s" % map_name.get_basename())
+		sex if sex >= 0 else session.sex, int(ch.get("head", 1)), maxi(int(ch.get("headpalette", 0)), 0)), title)
+	if gen != _map_generation or session.state != GameSession.State.IN_GAME:
+		return
+	var map_note := ""
+	if map_cache != null and map_cache.client != null and resource_client.is_enabled():
+		var got := await _download_map(map_name.get_basename().to_lower(), gen)
+		if gen != _map_generation or session.state != GameSession.State.IN_GAME:
+			return
+		if got.is_empty():
+			var on_build := func(fraction: float, stage: String):
+				loading_overlay.show_progress(title, fraction, stage)
+			game_world.map_loader.build_progress.connect(on_build)
+			var shown: bool = await game_world.show_map(map_name)
+			if game_world.map_loader.build_progress.is_connected(on_build):
+				game_world.map_loader.build_progress.disconnect(on_build)
+			if gen != _map_generation:
+				return
+			if not shown:
+				map_note = " (map files could not be read; plain ground)"
+		else:
+			map_note = " (%s; plain ground)" % got
+	loading_overlay.close()
 	if session.state != GameSession.State.IN_GAME:
 		return
 	_show_only_screen("in_game")
 	game_hud.update_map_coords(map_name, grid_pos)
-	game_hud.show_toast("Entered %s (%d, %d)" % [map_name, grid_pos.x, grid_pos.y], false)
+	game_hud.show_toast("Entered %s (%d, %d)%s" % [map_name, grid_pos.x, grid_pos.y, map_note], not map_note.is_empty())
+
+
+## Downloads a map with a byte progress bar. Returns "" when it is on the device, else the reason
+## (after the player chose Continue). Retry starts the download again.
+func _download_map(map_id: String, gen: int) -> String:
+	var title := "Preparing %s" % map_id
+	while true:
+		var result := [null]
+		var on_progress := func(name: String, done: int, total: int, stage: String):
+			if name == map_id:
+				loading_overlay.show_progress(title, float(done) / float(total) if total > 0 else -1.0,
+					"%s  %s / %s" % [stage, LoadingOverlay.format_mb(done), LoadingOverlay.format_mb(total)] if total > 0 else stage)
+		var on_ready := func(name: String):
+			if name == map_id:
+				result[0] = ""
+		var on_failed := func(name: String, reason: String):
+			if name == map_id:
+				result[0] = reason
+		map_cache.map_progress.connect(on_progress)
+		map_cache.map_ready.connect(on_ready)
+		map_cache.map_failed.connect(on_failed)
+		loading_overlay.show_progress(title, -1.0, "Checking cached resources...")
+		map_cache.request_map(map_id)
+		while result[0] == null and gen == _map_generation:
+			await get_tree().process_frame
+		map_cache.map_progress.disconnect(on_progress)
+		map_cache.map_ready.disconnect(on_ready)
+		map_cache.map_failed.disconnect(on_failed)
+		if gen != _map_generation:
+			map_cache.cancel()
+			return "cancelled"
+		if str(result[0]).is_empty():
+			return ""
+		print("[MapCache] %s: %s" % [map_id, result[0]])
+		if not await loading_overlay.ask_retry("Could not load %s" % map_id,
+				"%s\nRetry, or continue on plain ground." % str(result[0])):
+			return str(result[0])
+	return ""
 
 
 func _on_skills_updated(skills: Array, skill_points: int) -> void:

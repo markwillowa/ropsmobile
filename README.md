@@ -17,6 +17,7 @@ Built from scratch without forking `roBrowserLegacy`, embedding a WebView, or wr
 10. [Assets from the kRO client (server-side pipeline)](#10-assets-from-the-kro-client-server-side-pipeline)
 11. [Architecture](#11-architecture)
 12. [Resource server (sprite downloads, port 7338)](#12-resource-server-sprite-downloads-port-7338)
+13. [Maps (generation, delivery, rendering)](#13-maps-generation-delivery-rendering)
 
 ---
 
@@ -34,7 +35,7 @@ Built from scratch without forking `roBrowserLegacy`, embedding a WebView, or wr
 > `config/local_server.cfg` to match. If they differ from the table, the packet tables in
 > `scripts/protocol/protocol_profile.gd` must be checked again for that version.
 
-**What has been verified so far:** the headless test suite passes (311 tests, Godot 4.3 on macOS,
+**What has been verified so far:** the headless test suite passes (347 tests, Godot 4.3 on macOS,
 2026-12-12), as do the asset pipeline's Python tests. APK export from this revision, a live server connection
 and the physical-device checklist (section 9) have **not** been confirmed yet. Update this line as each one
 passes.
@@ -311,6 +312,11 @@ than GET/HEAD, 48 parallel requests, and a new sheet appearing after a manifest 
 python3 -m unittest discover -s tools/resource_server/tests -v
 ```
 
+The map generator's tests (in `tools/assetgen/tests/test_mapgen.py`, run by the assetgen command above) build small
+GAT/GND/RSW/RSM/BMP files by hand. `python3 tools/assetgen/tests/make_map_fixture.py` turns the same files into the
+test map in `tests/fixtures/mapbuild/` that the GDScript suite loads (MapData, MapLoader with GLTFDocument, MapCache
+with a fake server). Run it again after changing the map format.
+
 The GDScript suite also covers the sheet checks and `AssetCache` with a fake resource client: a miss that
 waits for the manifest, a single download for repeated requests, a corrupt update rejected with the old copy
 kept, a good update replacing it, an incomplete pair never published, offline use, and a late download not
@@ -437,7 +443,7 @@ use. The built-in procedural placeholders work without any.
 |---|---|---|
 | 1 | Read the client: GRF 0x200 (all encryption modes), `data.ini` order, `data/` override, CP949 names | Done, tested on synthetic files; **not yet run on the real kRO client** |
 | 2 | Sprites: `.spr` + `.act` → PNG sheet + JSON for players (body + head) and monsters, loaded by `SpriteActor`; the app shows, moves, animates and removes monsters and other players from the server's unit packets | Done, tested on synthetic files and compiled rAthena structs; **not yet run on the real kRO client, in Godot or against the live server** |
-| 3 | Maps: `.gat` → walkability grid, `.gnd` + `.rsw` + `.rsm` → `.glb` (1 unit = 1 cell, `GridCoords.CELL_SIZE`) | Planned |
+| 3 | Maps: `.gat` → walkability, `.gnd` + `.rsw` + `.rsm` → `.glb` (1 unit = 1 cell, `GridCoords.CELL_SIZE`), delivered on demand and rendered (section 13) | Done, tested on synthetic files; **not yet run on the real kRO client, EC2 or a phone** |
 | 4 | Resource server on TCP 7338 with `manifest.json` + `ResourceClient`/`AssetCache` in the app, with placeholders as fallback (section 12) | Done, tested with Python tests and the GDScript suite, and **working on EC2 with an Android phone** (character screens, 2026-12-12) |
 
 ### 10.1 Where the kRO client lives
@@ -737,7 +743,8 @@ All units are cleared when you change maps.
 - **Clicking monsters:** you can't tap a monster to attack it yet.
 - **Player gear:** hats, weapons and hair colour on players.
 - **NPCs:** their own sprites.
-- **Walls:** paths that go around walls (needs step 3).
+- **Walls:** with a map downloaded (section 13), units walk round walls along the server's path; without one
+  they still walk in a straight line.
 
 ### 10.8 Troubleshooting sprites
 
@@ -1071,6 +1078,7 @@ scheme = "https"     ; "http" only for a development server you control
 preload = "all"      ; download every missing or changed sheet before the login screen; "none" = on demand
 enabled = true
 max_cache_mb = 0     ; 0 = no limit (needed with preload = "all"); otherwise LRU sheets are removed above it
+max_map_cache_mb = 0 ; maps on the phone (section 13); 0 = no limit
 max_concurrent = 4
 timeout_s = 20
 verbose = false      ; true logs every download
@@ -1155,3 +1163,138 @@ contents or keys.
 - Maps, models and textures: the categories exist on the server, but there is no generator or client code for them.
 - Running the server as a real Windows service (the scheduled task covers start at boot and restarts).
 - Hair colours and equipment sprites (section 10.7).
+
+---
+
+## 13. Maps (generation, delivery, rendering)
+
+The real RO maps are built on the EC2 server from the kRO client, served by the same resource server on
+7338, downloaded by the app when the player enters a map, and drawn in the 3D world. The APK contains no maps.
+
+```text
+raw_assets/ (kRO client)  ──  assetgen.py map  ──>  build/maps/<map>/ + build/models/
+                                                          │  resource server :7338 (maps/manifest.json, models/manifest.json)
+App: map change ──> MapCache (download + SHA-256 check) ──> user://maps/<map>/, user://models/
+                ──> MapLoader (GLTFDocument) ──> terrain, objects, light, water ──> MapData (cells, heights, paths)
+```
+
+**Status (2026-12-12):** the generator, the server side and the app side are written and pass automated tests
+on small hand-made map files (31 assetgen tests, 20 resource server tests, 347 GDScript tests, plus a rendered
+check of the test map). **They have not been run on the real kRO client, on EC2 or on a phone.** Prontera is the
+first real target; expect fixes once it is generated (texture orientation, light direction and model placement
+can only be checked on a real map).
+
+### 13.1 Supported formats
+
+The layouts follow roBrowserLegacy's loaders (`src/Loaders/Altitude.js`, `Ground.js`, `World.js`, `Model.js`),
+the same reference the sprite pipeline uses. Unsupported versions are refused, never guessed.
+
+| File | Versions | Notes |
+|---|---|---|
+| `.gat` | 1.x | cell types per rAthena `map_gat2cell` (0, 2, 4, 6 walkable; 1 wall; 3 walkable water; 5 gap) |
+| `.gnd` | 1.5 – 1.9 | top tiles and front/right walls; lightmap shadow + colour baked into vertex colours (one sample per corner, not the client's smoothing); the 1.8+ water block is skipped (water comes from the RSW) |
+| `.rsw` | 1.2 – 2.7 | models, lights, sounds, effects, water, light; lights/sounds/effects are kept in `environment.json` but not drawn yet |
+| `.rsm` | 1.1 – 1.6 | static: animated nodes are drawn at their first keyframe; flat normals (smooth shading groups are ignored) |
+| `.rsm` 2.x (RSM2) | **not supported** | reported by `map-info` and left out of the map |
+| textures | BMP 8/24/32-bit, TGA 24/32-bit (raw, RLE) | magenta is transparent; larger than `--max-texture` (512) are halved |
+
+### 13.2 Build a map on EC2 (PowerShell, `C:\ropsmobile`)
+
+Check a map first (writes nothing):
+
+```powershell
+python tools/assetgen/assetgen.py map-info --client raw_assets --map prontera
+```
+
+It prints the size, versions, walkable/blocked/water cells, how many models can't be converted (missing or RSM2)
+and which textures are missing.
+
+Build it (the manifests refresh by themselves, and the running resource server picks the map up within 5 s):
+
+```powershell
+python tools/assetgen/assetgen.py map --client raw_assets --map prontera --out build
+```
+
+More maps, or rebuild one:
+
+```powershell
+python tools/assetgen/assetgen.py map --client raw_assets --map prt_fild08 --map payon --map geffen --out build
+python tools/assetgen/assetgen.py map --client raw_assets --map prontera --out build --force-models
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `--map NAME` | (required) | map name without `.gat`; repeat for several |
+| `--out DIR` | `build` | resource root |
+| `--max-texture N` | 512 | largest texture side; bigger ones are halved |
+| `--force-models` | off | rebuild shared models that already exist (normally reused across maps) |
+| `--skip-existing` | off | leave maps that are already built |
+| `--no-manifest` | off | do not refresh `maps/manifest.json` / `models/manifest.json` |
+
+Each map ends with a line like `wrote maps/prontera: 312x392 cells, N terrain triangles, N objects of N models,
+N MB, N s`, then any model or texture that was left out. Rebuilding is safe while players are online: a map is
+written into `build/maps/.prontera.building` and swapped in only when complete.
+
+### 13.3 What is generated
+
+```text
+build/maps/<map>/terrain.glb       ground, cliffs and walls; one material per ground texture; lighting baked in
+build/maps/<map>/walk.bin          "RWLK", u16 version 1, u16 coordinate version 1, u32 width, u32 height,
+                                   f32 cell size, then per cell: u8 GAT type + 4 f32 corner heights (Godot units, up)
+build/maps/<map>/objects.json      {"models": [ids], "instances": [{"model": id, "xform": 12 floats, "name"}]}
+build/maps/<map>/environment.json  light (diffuse, ambient, direction), water (level, has_water), ground bounds,
+                                   RSW lights / sounds / effects (kept for later)
+build/maps/<map>/minimap.png       walkable (tan) / blocked (dark) / water (blue), north up
+build/maps/<map>/map.json          size, versions, required models, triangle/object counts, what was left out
+build/models/rsm_<id>.glb          one per RSM file, shared by every map; textures embedded
+```
+
+`xform` is a Godot `Transform3D`: basis x, y, z columns, then the origin. In `maps/manifest.json` each map lists
+its files (size, SHA-256), its total `bytes`, the models it `requires`, and the coordinate/walk versions the app
+checks before using it.
+
+**Coordinates** (`tools/assetgen/mapgen/coords.py`, the one conversion, matched by `scripts/world/map_data.gd`): one
+GAT cell = `GridCoords.CELL_SIZE` (1.0); a GND tile is 2x2 cells and shares the GAT origin; RO heights grow
+downwards and become `+Y` up; RO `+y` (north) becomes `-Z`. Cell `(x, y)` is centred at `(x + 0.5, h, -(y + 0.5))`,
+exactly as before, so server coordinates land where they always did. RSW positions are relative to the map centre
+(`gnd.width, gnd.height` cells) as in roBrowser's `createInstance`.
+
+### 13.4 In the app
+
+1. On a map change the loading screen shows **Preparing <map>**: `MapCache` reads `maps/manifest.json` and
+   `models/manifest.json`, downloads the map's files and the shared models it needs (only those missing or
+   changed), with a **byte** progress bar, MB, and Retry / Continue on failure. Each file is checked (size and
+   SHA-256) before it replaces the old copy. Files go to `user://maps/<map>/` and `user://models/`.
+2. `MapLoader` builds the world: the terrain GLB, each model GLB once (instances share meshes and materials),
+   objects placed 40 per frame, the map's light and ambient, and a water plane where the map has water cells.
+3. `MapData` (from `walk.bin`) gives walkable cells, the terrain height under any point, tap picking on the
+   terrain, and the path a walk follows: 8 directions, no diagonal past a blocked corner (rAthena's rule).
+   Characters stand on the terrain and walk round walls; tapping a wall walks to the nearest open cell next to it;
+   the joystick stops in front of walls. The server still decides every move.
+4. The player, other players and monsters are re-placed on the terrain once the map is ready.
+
+Maps are downloaded only when entered (not at start-up). An installed map opens offline. A map the server doesn't
+have yet (only Prontera at first) falls back to the old plain ground with a note in the toast.
+
+`[resources] max_map_cache_mb` in `config/local_server.cfg` limits the space maps use on the phone (0 = no limit;
+the least recently used other maps are removed above it; shared models stay).
+
+### 13.5 Troubleshooting
+
+| What you see | Cause and fix |
+|---|---|
+| `map-info`: `not in the client: data\prontera.gat` | The map files are not in `raw_assets/` (GRFs or `data/`). Check `assetgen.py list --client raw_assets --grep prontera.` |
+| `GND version 2.x is not supported` / `RSW version ...` | A newer format than listed in 13.1. Send the `map-info` output. |
+| `UNSUPPORTED (RSM2 ...)` models | Newer kRO models; they are left out of the map until RSM2 is supported. |
+| App: "Could not load prontera: this map is not on the server yet" | Build it (13.2), check `https://<host>:7338/maps/manifest.json` lists it. |
+| App: "the server's map was built for another app version" | The app and the generator disagree on the map format version. Rebuild the map with the current `git pull`, or update the app. |
+| Textures mirrored / upside down, objects misplaced, lit from below | Not verifiable without the real client yet. Send a screenshot and the map name. |
+| Character floats or sinks | Send the map and cell. Heights come from the GAT; the ground mesh from the GND; they should agree. |
+
+### 13.6 Not done yet
+
+- RSM2 models, animated models, sounds, effects, RSW point lights; smooth shading; water animation.
+- Physics collision (picking and walls use the cell grid instead), camera obstruction by buildings, instancing
+  with MultiMesh (each object is a node sharing its model's meshes).
+- Download resume after an interrupted file (the server supports Range; the app re-downloads the file).
+- Terrain chunking and texture atlases; measured performance on a phone (download size, load time, frame rate).

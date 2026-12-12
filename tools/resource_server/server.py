@@ -10,7 +10,10 @@ are never reachable.
     GET /status                          health plus counters
     GET /manifest.json                   index of the category manifests
     GET /<category>/manifest.json        e.g. /sprites/manifest.json
-    GET /<category>/<name>.<ext>         e.g. /sprites/job0_m_hair1.png
+    GET /<category>/<name>.<ext>         e.g. /sprites/job0_m_hair1.png, /models/rsm_<id>.glb
+    GET /maps/<map>/<name>.<ext>         e.g. /maps/prontera/terrain.glb (one folder per map)
+
+Files can be fetched in parts with a Range header (one byte range), to resume a large download.
 
 Examples:
     # production (HTTPS, public)
@@ -52,16 +55,18 @@ CONTENT_TYPES = {
     ".png": "image/png",
     ".json": "application/json; charset=utf-8",
     ".glb": "model/gltf-binary",
-    ".gat": "application/octet-stream",
+    ".bin": "application/octet-stream",
 }
 # category -> extensions it may serve. Sprites are the only category generated today.
 ALLOWED = {
     "sprites": {".png", ".json"},
-    "maps": {".json", ".glb", ".gat", ".png"},
+    "maps": {".json", ".glb", ".png", ".bin"},
     "models": {".glb", ".json"},
     "textures": {".png", ".json"},
 }
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,96}\.[a-z0-9]{1,8}$")
+MAP_RE = re.compile(r"^[a-z0-9_@-]{1,40}$")
+RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 MAX_URL = 512
 CHUNK = 64 * 1024
 
@@ -304,6 +309,20 @@ class Handler(BaseHTTPRequestHandler):
             rel = manifest_mod.MANIFEST_NAME
             return self._inside(self.server.cfg.root, rel, rel)
         parts = url_path.split("/")
+        if len(parts) == 4 and parts[0] == "" and parts[1] == "maps":
+            # /maps/<map>/<file>: one folder level, only under maps/
+            map_name, name = parts[2], parts[3]
+            if not MAP_RE.match(map_name) or not NAME_RE.match(name) or name.startswith("."):
+                return 400, "bad resource name"
+            if os.path.splitext(name)[1].lower() not in ALLOWED["maps"]:
+                return 404, "not found"
+            map_dir = self.server.cfg.root / "maps" / map_name
+            try:
+                if map_dir.resolve(strict=True).parent != (self.server.cfg.root / "maps").resolve(strict=True):
+                    return 403, "forbidden"
+            except (OSError, RuntimeError):
+                return 404, "not found"
+            return self._inside(map_dir, name, f"maps/{map_name}/{name}")
         if len(parts) != 3 or parts[0] != "":
             return 404, "not found"
         category, name = parts[1], parts[2]
@@ -344,9 +363,34 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return self._done(304)
-            self.send_response(200)
+            start, length, status = 0, st.st_size, 200
+            rng = self.headers.get("Range")
+            if rng and (self.headers.get("If-Range") in (None, etag)):
+                m = RANGE_RE.match(rng.strip())
+                if not m or (not m.group(1) and not m.group(2)):
+                    return self._error(416, "bad range", head_only)
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = int(m.group(2)) if m.group(2) else st.st_size - 1
+                else:  # suffix: the last N bytes
+                    start = max(st.st_size - int(m.group(2)), 0)
+                    end = st.st_size - 1
+                end = min(end, st.st_size - 1)
+                if start >= st.st_size or end < start:
+                    self.close_connection = True
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{st.st_size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return self._done(416)
+                length, status = end - start + 1, 206
+                fp.seek(start)
+            self.send_response(status)
             self.send_header("Content-Type", CONTENT_TYPES.get(ext, "application/octet-stream"))
-            self.send_header("Content-Length", str(st.st_size))
+            self.send_header("Content-Length", str(length))
+            self.send_header("Accept-Ranges", "bytes")
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{start + length - 1}/{st.st_size}")
             self.send_header("ETag", etag)
             if sha:
                 self.send_header("X-Content-SHA256", sha)
@@ -357,13 +401,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             sent = 0
             if not head_only:
-                while True:
-                    chunk = fp.read(CHUNK)
+                while sent < length:
+                    chunk = fp.read(min(CHUNK, length - sent))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
                     sent += len(chunk)
-            self._done(200, sent)
+            self._done(status, sent)
 
 
 def _setup_logging(log_file: Optional[str]) -> None:

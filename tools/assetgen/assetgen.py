@@ -13,6 +13,8 @@ Usage:
     python3 tools/assetgen/assetgen.py sprite  --client /path/to/kRO --out build/sprites
     python3 tools/assetgen/assetgen.py mob     --client /path/to/kRO --out build/sprites --ids 1002,1007
     python3 tools/assetgen/assetgen.py manifest --dir build
+    python3 tools/assetgen/assetgen.py map-info --client /path/to/kRO --map prontera
+    python3 tools/assetgen/assetgen.py map      --client /path/to/kRO --map prontera --out build
 
 Options:
     --data-ini NAME     ini file to read (default data.ini)
@@ -181,6 +183,66 @@ def _refresh_manifest(args, out_dir: Path) -> None:
     root = out_dir.resolve().parent
     if out_dir.name in manifest_mod.CATEGORIES and (root.name == "build" or (root / manifest_mod.MANIFEST_NAME).exists()):
         manifest_mod.refresh(root, [out_dir.name])
+
+
+def cmd_map_info(args) -> int:
+    """Prints a map's sizes, versions, cell counts, models and missing files, without writing."""
+    from mapgen.binreader import FormatError
+    from mapgen.builder import inspect
+    status = 0
+    with _open(args) as fs:
+        for name in args.map:
+            try:
+                info = inspect(fs, name)
+            except (FileNotFoundError, FormatError, ValueError) as exc:
+                print(f"{name}: {exc}", file=sys.stderr)
+                status = 1
+                continue
+            g, n, w = info["gat"], info["gnd"], info["rsw"]
+            print(f"{info['map']}: {g['width']}x{g['height']} cells (GAT {g['version']:.1f}, GND {n['version']:.1f} "
+                  f"{n['width']}x{n['height']} tiles, RSW {w['version']:.1f})")
+            print(f"  cells: {g['walkable']} walkable, {g['blocked']} blocked, {g['water']} water")
+            print(f"  ground: {n['textures']} textures, {n['lightmaps']} lightmaps")
+            print(f"  objects: {w['models']} models, {w['lights']} lights, {w['sounds']} sounds, {w['effects']} effects; "
+                  f"water level {w['water_level']:.2f}")
+            bad = {k: v for k, v in info["models"].items() if not v["status"].startswith("RSM ")}
+            print(f"  models: {len(info['models'])} different, {len(bad)} not convertible")
+            for v in bad.values():
+                print(f"    {v['status']}: data\\model\\{v['file']} ({v['instances']} placed)")
+            print(f"  textures: {info['textures']} referenced, {len(info['missing_textures'])} missing")
+            for t in info["missing_textures"][:30]:
+                print(f"    MISSING data\\texture\\{t}")
+    return status
+
+
+def cmd_map(args) -> int:
+    """Builds maps for the app into <out>/maps/<name>/ and <out>/models/, then refreshes the manifests."""
+    from mapgen.binreader import FormatError
+    from mapgen.builder import build, safe_map_name
+    out = Path(args.out)
+    failed = 0
+    with _open(args) as fs:
+        for name in args.map:
+            try:
+                if args.skip_existing and (out / "maps" / safe_map_name(name) / "map.json").exists():
+                    print(f"{name}: already built (--skip-existing)")
+                    continue
+                info = build(fs, name, out, max_texture=args.max_texture, force_models=args.force_models)
+            except (FileNotFoundError, FormatError, ValueError) as exc:
+                print(f"FAILED {name}: {exc}", file=sys.stderr)
+                failed += 1
+                continue
+            st = info["stats"]
+            print(f"wrote maps/{info['map']}: {info['width']}x{info['height']} cells, {st['terrain_triangles']} terrain "
+                  f"triangles, {st['instances']} objects of {st['unique_models']} models, "
+                  f"{info['bytes'] / 1048576:.1f} MB, {info['seconds']} s")
+            for mid, rep in info["problems"]["models"].items():
+                print(f"  model {rep['status']}: data\\model\\{rep['file']} ({rep['instances']} placed, left out)")
+            for t in info["problems"]["textures"][:30]:
+                print(f"  texture MISSING {t}")
+    if not args.no_manifest:
+        manifest_mod.refresh(out, ["maps", "models"])
+    return 1 if failed else 0
 
 
 def cmd_manifest(args) -> int:
@@ -398,6 +460,19 @@ def main(argv=None) -> int:
     p.add_argument("--no-manifest", action="store_true", help="do not refresh build/manifest.json afterwards")
     p = sub.add_parser("manifest", help="rebuild the resource server manifests (build/manifest.json)")
     p.add_argument("--dir", default="build", help="resource root holding sprites/ (default build)")
+    for cmd_name, helptext in (("map-info", "show a map's sizes, versions, models and missing files"),
+                               ("map", "build maps for the app into <out>/maps and <out>/models")):
+        p = sub.add_parser(cmd_name, help=helptext)
+        p.add_argument("--client", required=True)
+        p.add_argument("--data-ini", default="data.ini")
+        p.add_argument("--no-data-folder", action="store_true")
+        p.add_argument("--map", action="append", required=True, help="map name, e.g. prontera; repeat for more")
+        if cmd_name == "map":
+            p.add_argument("--out", default="build", help="resource root (default build)")
+            p.add_argument("--max-texture", type=int, default=512, help="largest texture side in pixels (default 512)")
+            p.add_argument("--force-models", action="store_true", help="rebuild shared models that already exist")
+            p.add_argument("--skip-existing", action="store_true", help="leave maps that are already built")
+            p.add_argument("--no-manifest", action="store_true", help="do not refresh the manifests afterwards")
     p = sub.add_parser("header")
     p.add_argument("files", nargs="+")
 
@@ -405,7 +480,7 @@ def main(argv=None) -> int:
     try:
         return {"info": cmd_info, "list": cmd_list, "extract": cmd_extract,
                 "sprite": cmd_sprite, "jobs": cmd_jobs, "mob": cmd_mob, "header": cmd_header,
-                "manifest": cmd_manifest}[args.cmd](args)
+                "manifest": cmd_manifest, "map-info": cmd_map_info, "map": cmd_map}[args.cmd](args)
     except (ClientFsError, GrfError, SprError, ActError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

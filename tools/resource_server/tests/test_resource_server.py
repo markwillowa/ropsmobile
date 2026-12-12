@@ -103,6 +103,15 @@ class ServerTests(unittest.TestCase):
         write_sheet(cls.root / "sprites", "job0_m_hair1")
         write_sheet(cls.root / "sprites", "mob1002")
         (cls.repo / "secret.cfg").write_text("password = hunter2", encoding="utf-8")
+        mdir = cls.root / "maps" / "prontera"
+        mdir.mkdir(parents=True)
+        cls.terrain = bytes(range(256)) * 40  # 10 KB
+        (mdir / "terrain.glb").write_bytes(cls.terrain)
+        (mdir / "walk.bin").write_bytes(b"RWLK" + bytes(16))
+        (mdir / "map.json").write_text(json.dumps({"requires": ["models/rsm_abc"]}), encoding="utf-8")
+        (cls.root / "models").mkdir()
+        (cls.root / "models" / "rsm_abc.glb").write_bytes(b"glTF" + bytes(40))
+        manifest_mod.refresh(cls.root, log=lambda *_: None)
         (cls.root / "sprites" / "notes.txt").write_text("not served", encoding="utf-8")
         cls.outside = cls.tmp / "outside.png"
         cls.outside.write_bytes(b"outside")
@@ -183,6 +192,56 @@ class ServerTests(unittest.TestCase):
         if not self.has_symlink:
             self.skipTest("no symlinks")
         self.assertEqual(self.get("/sprites/escape.png")[0], 403)
+
+    def test_map_files_and_manifest(self):
+        status, headers, body = self.get("/maps/prontera/terrain.glb")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "model/gltf-binary")
+        self.assertEqual(body, self.terrain)
+        self.assertEqual(headers["X-Content-SHA256"], hashlib.sha256(self.terrain).hexdigest())
+        man = json.loads(self.get("/maps/manifest.json")[2])
+        entry = man["resources"]["maps/prontera"]
+        self.assertEqual(entry["requires"], ["models/rsm_abc"])
+        self.assertEqual(entry["bytes"], sum(f["size"] for f in entry["files"]))
+        self.assertIn("models/rsm_abc", json.loads(self.get("/models/manifest.json")[2])["resources"])
+        self.assertEqual(self.get("/models/rsm_abc.glb")[0], 200)
+        self.assertEqual(self.get("/maps/prontera/walk.bin")[0], 200)
+
+    def test_range_requests_resume_downloads(self):
+        status, headers, body = self.get("/maps/prontera/terrain.glb", {"Range": "bytes=100-199"})
+        self.assertEqual(status, 206)
+        self.assertEqual(body, self.terrain[100:200])
+        self.assertEqual(headers["Content-Range"], f"bytes 100-199/{len(self.terrain)}")
+        status, _, body = self.get("/maps/prontera/terrain.glb", {"Range": "bytes=10000-"})
+        self.assertEqual((status, body), (206, self.terrain[10000:]))
+        status, _, body = self.get("/maps/prontera/terrain.glb", {"Range": "bytes=-5"})
+        self.assertEqual((status, body), (206, self.terrain[-5:]))
+        self.assertEqual(self.get("/maps/prontera/terrain.glb", {"Range": "bytes=99999-"})[0], 416)
+        self.assertEqual(self.get("/maps/prontera/terrain.glb", {"Range": "items=1-2"})[0], 416)
+        # a stale If-Range gets the whole file
+        status, _, body = self.get("/maps/prontera/terrain.glb", {"Range": "bytes=0-9", "If-Range": '"old"'})
+        self.assertEqual((status, len(body)), (200, len(self.terrain)))
+
+    def test_map_paths_are_restricted(self):
+        for path in ["/maps/prontera/../../secret.cfg", "/maps/../secret.cfg", "/maps/prontera/a/b.glb",
+                     "/maps/Prontera/terrain.glb", "/maps/prontera/terrain.exe", "/maps/.hidden/terrain.glb",
+                     "/models/sub/x.glb", "/sprites/prontera/x.png", "/maps/prontera/.terrain.glb"]:
+            self.assertIn(self.get(path)[0], (400, 403, 404), path)
+
+    @unittest.skipUnless(os.name != "nt", "symlink creation needs admin on Windows")
+    def test_map_folder_symlink_escape_is_refused(self):
+        outside = self.tmp / "outside_map"
+        outside.mkdir(exist_ok=True)
+        (outside / "terrain.glb").write_bytes(b"secret")
+        link = self.root / "maps" / "evil"
+        try:
+            os.symlink(outside, link)
+        except OSError:
+            self.skipTest("no symlinks")
+        try:
+            self.assertEqual(self.get("/maps/evil/terrain.glb")[0], 403)
+        finally:
+            link.unlink()
 
     def test_only_get_and_head(self):
         self.assertEqual(self.get("/sprites/mob1002.png", method="POST")[0], 405)

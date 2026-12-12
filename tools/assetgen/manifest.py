@@ -87,6 +87,44 @@ class _HashCache:
         atomic_write_json(self.path, self.entries)
 
 
+def _build_maps(root: Path, cache: _HashCache) -> Tuple[dict, List[str]]:
+    """maps/<name>/ folders: one resource per complete map (it has map.json), with every file in it
+    and the shared models it needs ("requires", from map.json)."""
+    folder = root / "maps"
+    resources: Dict[str, dict] = {}
+    incomplete: List[str] = []
+    for sub in sorted(folder.iterdir()):
+        if not sub.is_dir() or sub.is_symlink() or sub.name.startswith(".") or not STEM_RE.match(sub.name):
+            continue
+        meta_path = sub / "map.json"
+        if not meta_path.is_file():
+            incomplete.append(sub.name)
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            incomplete.append(sub.name)
+            continue
+        listed = []
+        combined = hashlib.sha256()
+        total = 0
+        for f in sorted(sub.iterdir()):
+            stem, ext = os.path.splitext(f.name)
+            if not f.is_file() or f.is_symlink() or f.name.startswith(".") or not STEM_RE.match(stem):
+                continue
+            rel = f"maps/{sub.name}/{f.name}"
+            size, digest = cache.digest(rel, f)
+            listed.append({"path": rel, "size": size, "sha256": digest})
+            combined.update(digest.encode("ascii"))
+            total += size
+        resources[f"maps/{sub.name}"] = {
+            "type": "map", "version": combined.hexdigest()[:16], "files": listed, "bytes": total,
+            "requires": [str(r) for r in meta.get("requires", [])],
+            "coord_version": meta.get("coord_version"), "walk_version": meta.get("walk_version"),
+        }
+    return {"schema_version": SCHEMA_VERSION, "category": "maps", "resources": resources}, incomplete
+
+
 def build_category(root: Path, category: str, cache: _HashCache) -> Tuple[dict, List[str]]:
     """Manifest dict for one category folder, plus the stems skipped as incomplete."""
     folder = root / category
@@ -94,6 +132,8 @@ def build_category(root: Path, category: str, cache: _HashCache) -> Tuple[dict, 
     incomplete: List[str] = []
     if not folder.is_dir():
         return {"schema_version": SCHEMA_VERSION, "category": category, "resources": resources}, incomplete
+    if category == "maps":
+        return _build_maps(root, cache)
     exts = PAIR_CATEGORIES.get(category)
     by_stem: Dict[str, Dict[str, Path]] = {}
     for entry in folder.iterdir():
@@ -119,6 +159,7 @@ def build_category(root: Path, category: str, cache: _HashCache) -> Tuple[dict, 
             combined.update(digest.encode("ascii"))
         resources[f"{category}/{stem}"] = {
             "type": sprite_type(stem) if category == "sprites" else category.rstrip("s"),
+            "bytes": sum(f["size"] for f in listed),
             "version": combined.hexdigest()[:16],
             "files": listed,
         }
