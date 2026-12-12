@@ -369,7 +369,7 @@ use. The built-in procedural placeholders work without any.
 | Step | What | Status |
 |---|---|---|
 | 1 | Read the client: GRF 0x200 (all encryption modes), `data.ini` order, `data/` override, CP949 names | Done, tested on synthetic files; **not yet run on the real kRO client** |
-| 2 | Sprites: `.spr` + `.act` → PNG sprite sheet + JSON (frames, anchors, timing) | Next |
+| 2 | Sprites: `.spr` + `.act` → body + head PNG sheet + JSON, loaded by `SpriteActor` | Done, tested on synthetic files; **not yet run on the real kRO client** |
 | 3 | Maps: `.gat` → walkability grid, `.gnd` + `.rsw` + `.rsm` → `.glb` (1 unit = 1 cell, `GridCoords.CELL_SIZE`) | Planned |
 | 4 | HTTP `manifest.json` on the server + `AssetCache` in the app, with placeholders as fallback | Planned |
 
@@ -437,7 +437,31 @@ Files are looked up like the Windows client does: loose `data/` first, then the 
 order (lowest number first), case-insensitive. Use `--no-data-folder` to read only the GRFs. See
 `tools/assetgen/README.md` for every command and option.
 
-### 10.3 Other local folders
+### 10.3 Run step 2 (player sprites) on the EC2 server
+
+`assetgen.py sprite` reads the body (`data\sprite\인간족\몸통\<남|여>\초보자_<남|여>`) and every head
+(`...\머리통\<남|여>\<n>_<남|여>`) and draws the head onto the body at the body's anchor, as roBrowserLegacy
+does. Each sex and hair combination becomes one sheet, `job0_<m|f>_hair<n>.png` + `.json`. The sheet holds
+13 actions (idle, walk, sit, attack, cast, ...) in all 8 directions:
+
+```bash
+python3 tools/assetgen/assetgen.py sprite --client raw_assets --out /tmp/rops_sprites
+```
+
+Use `--sex m` and `--hair 1-5` to build fewer sheets. Each sheet takes a few seconds in pure Python. Copy the
+output into `assets/sprites/` on the machine that exports the APK, for example from the Mac:
+
+```bash
+scp -r <ec2-user>@<ec2-host>:/tmp/rops_sprites/. assets/sprites/
+```
+
+Then open the project in Godot once so it imports the PNGs, and export. At map entry the app picks the sheet
+for the character's job, sex (account sex) and hair style (`head`). It tries `user://sprites/` first (for
+step 4), then `res://assets/sprites/`. If no sheet matches, it falls back to the Novice sheet, then to any
+hair, then to the procedural placeholder. `assets/sprites/*` is git-ignored: the sheets are Gravity's art and
+are never committed. They are only in your local APK until step 4 downloads them instead.
+
+### 10.4 Other local folders
 
 - **`assets/icon.svg`, `assets/app_icon/`**: the app icon, an original "R" crest drawn for this project (not
   Gravity's Ragnarok artwork). The SVGs are the source. The Android launcher PNGs (`icon_192.png`, adaptive

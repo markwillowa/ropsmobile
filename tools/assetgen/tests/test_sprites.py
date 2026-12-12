@@ -1,0 +1,202 @@
+"""Sprite pipeline tests on hand-built .spr/.act files (no Gravity data).
+
+Run: python3 -m unittest discover -s tools/assetgen/tests -v
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TOOL = HERE.parent
+sys.path.insert(0, str(TOOL))
+sys.path.insert(0, str(HERE))
+
+from act import parse_act  # noqa: E402
+from pngio import decode_png, encode_png  # noqa: E402
+from rosprite import Part, build_sheet  # noqa: E402
+from spr import parse_spr  # noqa: E402
+from test_assetgen import make_grf  # noqa: E402
+
+RED = (200, 10, 10)
+BLUE = (10, 10, 200)
+GREEN = (10, 200, 10)
+
+
+def make_spr_v21(indexed, rgba, palette):
+    """indexed: list of (w, h, index bytes); rgba: list of (w, h, top-down RGBA bytes)."""
+    out = bytearray(b"SP" + bytes((1, 2)) + struct.pack("<HH", len(indexed), len(rgba)))
+    for w, h, pix in indexed:
+        enc = bytearray()
+        i = 0
+        while i < len(pix):
+            if pix[i] == 0:
+                n = 1
+                while i + n < len(pix) and pix[i + n] == 0 and n < 255:
+                    n += 1
+                enc += bytes((0, n))
+                i += n
+            else:
+                enc.append(pix[i])
+                i += 1
+        out += struct.pack("<HHH", w, h, len(enc)) + enc
+    for w, h, pix in rgba:
+        out += struct.pack("<hh", w, h)
+        for y in range(h - 1, -1, -1):  # stored bottom-up, A B G R
+            for x in range(w):
+                r, g, b, a = pix[(y * w + x) * 4:(y * w + x) * 4 + 4]
+                out += bytes((a, b, g, r))
+    pal = bytearray(1024)
+    for i, (r, g, b) in enumerate(palette):
+        pal[i * 4:i * 4 + 3] = bytes((r, g, b))
+    return bytes(out + pal)
+
+
+def make_act_v25(actions, delays):
+    """actions: list of frames; frame = (layers, anchors); layer = (x, y, idx, mirror, spr_type)."""
+    out = bytearray(b"AC" + bytes((5, 2)) + struct.pack("<H", len(actions)) + b"\x00" * 10)
+    for frames in actions:
+        out += struct.pack("<I", len(frames))
+        for layers, anchors in frames:
+            out += b"\x00" * 32 + struct.pack("<I", len(layers))
+            for x, y, idx, mirror, spr_type in layers:
+                out += struct.pack("<iiii", x, y, idx, mirror) + bytes((255, 255, 255, 255))
+                out += struct.pack("<ffiiii", 1.0, 1.0, 0, spr_type, 0, 0)
+            out += struct.pack("<i", -1) + struct.pack("<i", len(anchors))
+            for ax, ay in anchors:
+                out += struct.pack("<iiii", 0, ax, ay, 0)
+    out += struct.pack("<i", 0)
+    for d in delays:
+        out += struct.pack("<f", d / 25.0)
+    return bytes(out)
+
+
+def body_files():
+    # 4x6 red body (palette index 1), with one transparent pixel run to exercise RLE
+    pix = bytes([0, 1, 1, 1] + [1] * 20)
+    spr = make_spr_v21([(4, 6, pix)], [], [(0, 0, 0), RED])
+    actions = []
+    for g in range(13):
+        for d in range(8):
+            n = 2 if g == 1 else 1
+            mirror = 1 if d == 6 else 0
+            actions.append([([(0, -3, 0, mirror, 0)], [(0, -6)]) for _ in range(n)])
+    return spr, make_act_v25(actions, [96.0] * len(actions))
+
+
+def head_files(color):
+    rgba = bytes(list(color) + [255]) * 2 + bytes(list(GREEN) + [255]) * 2  # top row colour, bottom green
+    spr = make_spr_v21([], [(2, 2, rgba)], [])
+    actions = [[([(0, 0, 0, 0, 1)], [(0, 1)])] for _ in range(104)]
+    return spr, make_act_v25(actions, [150.0] * 104)
+
+
+def pixel(sheet, sw, x, y):
+    i = (y * sw + x) * 4
+    return tuple(sheet[i:i + 4])
+
+
+class SprActParsing(unittest.TestCase):
+    def test_spr_indexed_rle_and_rgba(self):
+        spr = parse_spr(make_spr_v21([(4, 6, bytes([0, 1, 1, 0] + [1] * 20))],
+                                     [(2, 2, bytes((1, 2, 3, 255, 4, 5, 6, 0, 7, 8, 9, 128, 1, 1, 1, 255)))],
+                                     [(0, 0, 0), RED]))
+        self.assertAlmostEqual(spr.version, 2.1)
+        f = spr.indexed[0]
+        self.assertEqual((f.width, f.height), (4, 6))
+        self.assertEqual(f.rgba[0:4], b"\x00\x00\x00\x00")       # index 0 transparent
+        self.assertEqual(tuple(f.rgba[4:8]), RED + (255,))
+        r = spr.rgba[0]
+        self.assertEqual(tuple(r.rgba[0:4]), (1, 2, 3, 255))     # flipped back to top-down
+        self.assertEqual(tuple(r.rgba[4:8]), (0, 0, 0, 0))       # alpha 0 cleared
+        self.assertEqual(tuple(r.rgba[8:12]), (7, 8, 9, 128))
+
+    def test_act_layers_anchors_delays(self):
+        _, act_bytes = body_files()
+        act = parse_act(act_bytes)
+        self.assertAlmostEqual(act.version, 2.5)
+        self.assertEqual(len(act.actions), 104)
+        self.assertEqual(len(act.actions[8].frames), 2)
+        layer = act.actions[6].frames[0].layers[0]
+        self.assertEqual((layer.x, layer.y, layer.index, layer.mirror), (0, -3, 0, True))
+        self.assertEqual(act.actions[0].frames[0].anchors, [(0, -6)])
+        self.assertAlmostEqual(act.actions[0].delay_ms, 96.0, places=3)
+
+    def test_png_roundtrip(self):
+        data = bytes(range(256)) * 3  # 8x24 RGBA
+        self.assertEqual(decode_png(encode_png(8, 24, data)), (8, 24, data))
+
+
+class SheetBuilding(unittest.TestCase):
+    def test_head_sits_on_body_anchor(self):
+        b_spr, b_act = body_files()
+        h_spr, h_act = head_files(BLUE)
+        w, h, sheet, meta = build_sheet(Part(parse_spr(b_spr), parse_act(b_act), True),
+                                        Part(parse_spr(h_spr), parse_act(h_act), False))
+        ox, oy = meta["origin"]
+        idle = meta["actions"]["idle"]["dirs"][0][0]
+        cw, ch = meta["cell"]
+        cx, cy = (idle % meta["columns"]) * cw, (idle // meta["columns"]) * ch
+        # body: 4x6 centred on (0, -3) -> x -2..1, y -6..-1; row 0 is clear only at x -2
+        self.assertEqual(pixel(sheet, w, cx + ox - 2, cy + oy - 6)[3], 0)
+        self.assertEqual(pixel(sheet, w, cx + ox - 1, cy + oy - 6), RED + (255,))
+        self.assertEqual(pixel(sheet, w, cx + ox - 2, cy + oy - 1), RED + (255,))
+        # head: offset = body anchor (0,-6) - head anchor (0,1) = (0,-7); 2x2 -> x -1..0, y -8..-7
+        self.assertEqual(pixel(sheet, w, cx + ox - 1, cy + oy - 8), BLUE + (255,))
+        self.assertEqual(pixel(sheet, w, cx + ox, cy + oy - 7), GREEN + (255,))
+        self.assertEqual(sorted(meta["actions"]), sorted(
+            ["idle", "walk", "sit", "pickup", "ready", "attack", "hurt", "freeze",
+             "dead", "freeze2", "attack2", "attack3", "cast"]))
+        self.assertEqual(len(meta["actions"]["walk"]["dirs"][3]), 2)
+        self.assertEqual(len(meta["actions"]["idle"]["dirs"]), 8)
+        # direction 6 is the mirrored body: a different cell from direction 0
+        self.assertNotEqual(meta["actions"]["idle"]["dirs"][6][0], idle)
+
+
+class SpriteCli(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        b_spr, b_act = body_files()
+        files = {}
+        for folder in ("남",):
+            files[f"data\\sprite\\인간족\\몸통\\{folder}\\초보자_{folder}.spr"] = (b_spr, 0x01)
+            files[f"data\\sprite\\인간족\\몸통\\{folder}\\초보자_{folder}.act"] = (b_act, 0x01)
+            for hair, color in ((1, BLUE), (3, GREEN)):
+                h_spr, h_act = head_files(color)
+                files[f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}.spr"] = (h_spr, 0x01)
+                files[f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}.act"] = (h_act, 0x01)
+        make_grf(self.tmp / "data.grf", files)
+        (self.tmp / "data.ini").write_text("[Data]\n0=data.grf\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_tool(self, *extra):
+        return subprocess.run([sys.executable, str(TOOL / "assetgen.py"), "sprite", "--client", str(self.tmp),
+                               "--out", str(self.tmp / "out"), *extra], capture_output=True, text=True)
+
+    def test_writes_one_sheet_per_found_hair(self):
+        r = self.run_tool("--sex", "m")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        names = sorted(p.name for p in (self.tmp / "out").iterdir())
+        self.assertEqual(names, ["job0_m_hair1.json", "job0_m_hair1.png", "job0_m_hair3.json", "job0_m_hair3.png"])
+        meta = json.loads((self.tmp / "out" / "job0_m_hair3.json").read_text())
+        self.assertEqual((meta["job"], meta["sex"], meta["hair"]), (0, "m", 3))
+        w, h, _ = decode_png((self.tmp / "out" / "job0_m_hair3.png").read_bytes())
+        self.assertEqual(w, meta["columns"] * meta["cell"][0])
+
+    def test_missing_female_body_fails_clearly(self):
+        r = self.run_tool("--sex", "f")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not found", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

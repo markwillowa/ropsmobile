@@ -4,8 +4,8 @@ Runs on the server that holds the kRO client (`data.ini`, the GRFs, `data/`) and
 into files the Godot client can download. Python 3.8+ standard library only: copy this
 folder to the server and run it, nothing to install.
 
-**Status: step 1 of 4.** Reads and extracts client files. Converters come next:
-sprites (`.spr`/`.act` → PNG + JSON), walkability (`.gat`), maps (`.gnd`/`.rsw`/`.rsm` → `.glb`),
+**Status: step 2 of 4.** Reads and extracts client files, and converts player sprites
+(`.spr`/`.act` → PNG + JSON). Still to come: walkability (`.gat`), maps (`.gnd`/`.rsw`/`.rsm` → `.glb`),
 then an HTTP manifest plus an `AssetCache` in the app.
 
 ## Running it on the EC2 server
@@ -51,6 +51,7 @@ Run from the repo root. `--client` is the folder that holds `data.ini` (`raw_ass
 | `info --client raw_assets` | GRF order, missing GRFs, loose file count, each GRF's version, file count, encryption flags, common file types |
 | `list --client raw_assets [filters]` | size, source (`data/` or GRF name) and path of each matching file |
 | `extract --client raw_assets --out DIR filters` | writes matching files under `DIR/data/...`; needs at least one filter |
+| `sprite --client raw_assets --out DIR [--sex m,f] [--hair all\|1-5] [--job 0] [--body NAME]` | body + head sheets `job<j>_<m\|f>_hair<n>.png/.json` for `SpriteActor` (README section 10.3) |
 | `header FILE.grf ...` | raw GRF header (version, file count), works for any version |
 
 Filters: `--grep TEXT` (path substring, case-insensitive), `--glob PATTERN` (e.g. `"data\\sprite\\*.spr"`),

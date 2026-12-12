@@ -25,6 +25,13 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=4
 
+[importer_defaults]
+
+texture={
+"detect_3d/compress_to": 0,
+"mipmaps/generate": false
+}
+
 [input_devices]
 
 pointing/emulate_touch_from_mouse=true

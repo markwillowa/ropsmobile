@@ -2,6 +2,13 @@ class_name SpriteActor
 extends Node3D
 ## 2D billboarded character sprite inside the 3D RO world.
 ## Reconciles walk interpolation with authoritative server confirmations and stop-move corrections.
+##
+## Uses a RO body + head sheet built by `tools/assetgen/assetgen.py sprite` when one is found
+## (user://sprites/ first, then res://assets/sprites/), with 8 directions picked relative to the
+## camera like roBrowser does. Without one it draws the procedural placeholder.
+
+const SPRITE_DIRS: Array[String] = ["user://sprites", "res://assets/sprites"]
+const MAX_HAIR_ID := 40
 
 enum AnimState {
 	IDLE,
@@ -23,6 +30,15 @@ var _sprite: Sprite3D
 var _shadow: MeshInstance3D
 var _cast_ring: MeshInstance3D
 var _name_label: Label3D
+
+# RO sheet state (empty _ro_meta = placeholder mode)
+var _ro_meta: Dictionary = {}
+var _ro_cell := Vector2i.ZERO
+var _ro_columns: int = 1
+var _heading := Vector2(0.0, 1.0)  # world XZ direction the character faces; +Z = toward the default camera
+var _walk_ms_per_cell: float = 150.0
+var _last_action := ""
+var _last_dir := -1
 
 
 func _ready() -> void:
@@ -82,6 +98,70 @@ func _build_visuals() -> void:
 	add_child(_name_label)
 
 
+## Loads the RO sprite for this look. Returns true when a sheet was found.
+## sex: 1 = male, 0 = female (rAthena). Falls back to the Novice sheet, then to any hair.
+func apply_look(job: int, sex: int, hair: int) -> bool:
+	var s := "m" if sex == 1 else "f"
+	var candidates: Array[String] = []
+	for j in ([job, 0] if job != 0 else [0]):
+		candidates.append("job%d_%s_hair%d" % [j, s, hair])
+		for h in range(1, MAX_HAIR_ID + 1):
+			candidates.append("job%d_%s_hair%d" % [j, s, h])
+	for stem in candidates:
+		for dir_path in SPRITE_DIRS:
+			if _try_load_sheet(dir_path, stem):
+				return true
+	return false
+
+
+func _try_load_sheet(dir_path: String, stem: String) -> bool:
+	if _sprite == null:
+		return false
+	var json_path := "%s/%s.json" % [dir_path, stem]
+	var png_path := "%s/%s.png" % [dir_path, stem]
+	if not FileAccess.file_exists(json_path):
+		return false
+	var meta = JSON.parse_string(FileAccess.get_file_as_string(json_path))
+	if typeof(meta) != TYPE_DICTIONARY or str(meta.get("format", "")) != "rops-sprite-1":
+		push_warning("SpriteActor: %s is not a rops-sprite-1 sheet" % json_path)
+		return false
+	var tex: Texture2D = null
+	if png_path.begins_with("res://"):
+		if ResourceLoader.exists(png_path):
+			tex = load(png_path) as Texture2D
+	elif FileAccess.file_exists(png_path):
+		var img := Image.load_from_file(png_path)
+		if img != null and not img.is_empty():
+			tex = ImageTexture.create_from_image(img)
+	if tex == null:
+		push_warning("SpriteActor: %s has no loadable %s" % [json_path, png_path])
+		return false
+
+	var cell: Array = meta.get("cell", [0, 0])
+	var origin: Array = meta.get("origin", [0, 0])
+	_ro_cell = Vector2i(int(cell[0]), int(cell[1]))
+	_ro_columns = maxi(int(meta.get("columns", 1)), 1)
+	_ro_meta = meta
+	_last_action = ""
+	_last_dir = -1
+	var px_per_cell := float(meta.get("pixels_per_cell", 35.0))
+
+	_sprite.texture = tex
+	_sprite.hframes = 1
+	_sprite.vframes = 1
+	_sprite.frame = 0
+	_sprite.flip_h = false
+	_sprite.region_enabled = true
+	_sprite.centered = true
+	_sprite.pixel_size = GridCoords.CELL_SIZE / px_per_cell
+	# Put the feet pixel (origin) on the node origin. Sprite3D offset is in pixels, +Y up.
+	_sprite.offset = Vector2(_ro_cell.x * 0.5 - float(origin[0]), float(origin[1]) - _ro_cell.y * 0.5)
+	_sprite.position = Vector3.ZERO
+	_name_label.position = Vector3(0.0, float(origin[1]) * _sprite.pixel_size + 0.3, 0.0)
+	_set_ro_frame(0)
+	return true
+
+
 func set_actor_name(actor_name: String) -> void:
 	if _name_label != null:
 		_name_label.text = actor_name if not actor_name.is_empty() else "Adventurer"
@@ -107,6 +187,10 @@ func walk_from_to(src: Vector2i, dst: Vector2i, speed_ms_per_cell: int = 150) ->
 	_move_progress = 0.0
 	if absf(_move_target_world.x - _move_start_world.x) > 0.02:
 		_facing_left = _move_target_world.x < _move_start_world.x
+	var step := Vector2(_move_target_world.x - _move_start_world.x, _move_target_world.z - _move_start_world.z)
+	if step.length() > 0.02:
+		_heading = step.normalized()
+	_walk_ms_per_cell = float(maxi(speed_ms_per_cell, 50))
 	_anim_state = AnimState.WALK
 
 
@@ -140,6 +224,9 @@ func _update_sprite_frame(delta: float) -> void:
 	if _sprite == null:
 		return
 	_anim_timer += delta
+	if not _ro_meta.is_empty():
+		_update_ro_frame()
+		return
 	_sprite.flip_h = _facing_left
 	var row := 0
 	var fps := 4.0
@@ -155,6 +242,59 @@ func _update_sprite_frame(delta: float) -> void:
 			fps = 7.0
 	var col := int(floor(_anim_timer * fps)) % 4
 	_sprite.frame = row * 4 + col
+
+
+func _update_ro_frame() -> void:
+	var action := "idle"
+	match _anim_state:
+		AnimState.WALK:
+			action = "walk"
+		AnimState.CAST:
+			action = "cast"
+	var actions: Dictionary = _ro_meta.get("actions", {})
+	if not actions.has(action):
+		action = "idle"
+	if not actions.has(action):
+		return
+	var dir := _screen_direction()
+	if action != _last_action:
+		_anim_timer = 0.0
+		_last_action = action
+	_last_dir = dir
+	var entry: Dictionary = actions[action]
+	var dirs: Array = entry.get("dirs", [])
+	if dir >= dirs.size():
+		return
+	var frames: Array = dirs[dir]
+	if frames.is_empty():
+		return
+	var delay_ms := maxf(float(entry.get("delay_ms", 150.0)), 10.0)
+	if action == "walk":
+		# roBrowser: walk delay scales with move speed (150 ms per cell is the base)
+		delay_ms = maxf(delay_ms * _walk_ms_per_cell / 150.0, 10.0)
+	var idx := int(floor(_anim_timer * 1000.0 / delay_ms)) % frames.size()
+	_set_ro_frame(int(frames[idx]))
+
+
+func _set_ro_frame(cell_index: int) -> void:
+	var col := cell_index % _ro_columns
+	@warning_ignore("integer_division")
+	var row := cell_index / _ro_columns
+	_sprite.region_rect = Rect2(col * _ro_cell.x, row * _ro_cell.y, _ro_cell.x, _ro_cell.y)
+
+
+## RO sprite direction relative to the camera: 0 = toward the viewer, 2 = screen left,
+## 4 = away, 6 = screen right (odd values are the diagonals in between).
+func _screen_direction() -> int:
+	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null:
+		return 0
+	var right := Vector2(cam.global_basis.x.x, cam.global_basis.x.z).normalized()
+	var toward_viewer := Vector2(cam.global_basis.z.x, cam.global_basis.z.z).normalized()
+	var x := _heading.dot(right)
+	var y := _heading.dot(toward_viewer)
+	var octant := int(round(atan2(-x, y) / (PI / 4.0)))
+	return posmod(octant, 8)
 
 
 ## Generates a crisp 4x3 frame sprite sheet (48x48 per cell) at runtime so

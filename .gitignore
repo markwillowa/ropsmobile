@@ -19,6 +19,10 @@ raw_assets/*
 *.grf
 *.gpf
 
+# Sprite sheets converted from the kRO client by tools/assetgen (Gravity's art: never commit)
+assets/sprites/*
+!assets/sprites/.gitkeep
+
 
 # Python bytecode from tools/
 __pycache__/

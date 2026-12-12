@@ -117,6 +117,11 @@ func _show_target_marker(cell: Vector2i) -> void:
 
 
 func _on_map_entered(_map_name: String, grid_pos: Vector2i) -> void:
+	if session != null:
+		var job := int(session.player_stats.get("job", 0))
+		var hair := int(session.selected_character.get("head", 1))
+		if not player_actor.apply_look(job, session.sex, hair):
+			print("SpriteActor: no RO sprite sheet for job %d, sex %d, hair %d; using the placeholder" % [job, session.sex, hair])
 	player_actor.snap_to_cell(grid_pos)
 	camera_rig.set_target(player_actor, true)
 	if target_marker != null:

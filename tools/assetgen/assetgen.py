@@ -10,6 +10,7 @@ Usage:
     python3 tools/assetgen/assetgen.py info    --client /path/to/kRO
     python3 tools/assetgen/assetgen.py list    --client /path/to/kRO [--grep prontera] [--ext gat,rsw] [--limit 50]
     python3 tools/assetgen/assetgen.py extract --client /path/to/kRO --grep "data\\prontera." --out /tmp/out
+    python3 tools/assetgen/assetgen.py sprite  --client /path/to/kRO --out assets/sprites
 
 Options:
     --data-ini NAME     ini file to read (default data.ini)
@@ -21,13 +22,22 @@ from __future__ import annotations
 import argparse
 import collections
 import fnmatch
+import json
 import sys
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from act import ActError, parse_act  # noqa: E402
 from clientfs import ClientFS, ClientFsError  # noqa: E402
 from grf import GrfError, read_header  # noqa: E402
+from pngio import encode_png  # noqa: E402
+from rosprite import Part, build_sheet  # noqa: E402
+from spr import SprError, parse_spr  # noqa: E402
+
+# Body sprite names per job id (data\sprite\인간족\몸통\<sex>\<name>_<sex>). Add more with --body.
+JOB_BODY_NAMES = {0: "초보자"}
+SEX_FOLDERS = {"m": "남", "f": "여"}
 
 
 def _open(args) -> ClientFS:
@@ -113,6 +123,79 @@ def cmd_extract(args) -> int:
     return 1 if failed else 0
 
 
+def _load_part(fs: ClientFS, base: str, is_main: bool) -> Part:
+    spr = parse_spr(fs.read(base + ".spr"))
+    act = parse_act(fs.read(base + ".act"))
+    return Part(spr, act, is_main)
+
+
+def _parse_hair(value: str):
+    if value == "all":
+        return None
+    ids = set()
+    for chunk in value.split(","):
+        if "-" in chunk:
+            lo, hi = chunk.split("-", 1)
+            ids.update(range(int(lo), int(hi) + 1))
+        elif chunk.strip():
+            ids.add(int(chunk))
+    return sorted(ids)
+
+
+def cmd_sprite(args) -> int:
+    """Body + head sprite sheets (PNG + JSON) that the app's SpriteActor loads."""
+    body_name = args.body or JOB_BODY_NAMES.get(args.job)
+    if body_name is None:
+        print(f"no body sprite name for job {args.job}; pass --body (e.g. --body 검사)", file=sys.stderr)
+        return 2
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    hair_ids = _parse_hair(args.hair)
+    written = failed = 0
+    with _open(args) as fs:
+        for sex in [s.strip() for s in args.sex.split(",") if s.strip()]:
+            folder = SEX_FOLDERS.get(sex)
+            if folder is None:
+                print(f"--sex takes m and/or f, not {sex!r}", file=sys.stderr)
+                return 2
+            body_base = f"data\\sprite\\인간족\\몸통\\{folder}\\{body_name}_{folder}"
+            try:
+                body = _load_part(fs, body_base, True)
+            except KeyError as exc:
+                print(f"FAILED {sex}: {exc.args[0]} not found in the client", file=sys.stderr)
+                failed += 1
+                continue
+            except (SprError, ActError, GrfError) as exc:
+                print(f"FAILED {body_base}: {exc}", file=sys.stderr)
+                failed += 1
+                continue
+            ids = hair_ids if hair_ids is not None else [
+                n for n in range(1, args.max_hair + 1)
+                if fs.resolve(f"data\\sprite\\인간족\\머리통\\{folder}\\{n}_{folder}.spr") is not None]
+            for hair in ids:
+                head_base = f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}"
+                try:
+                    head = _load_part(fs, head_base, False)
+                    w, h, rgba, meta = build_sheet(body, head)
+                except KeyError as exc:
+                    print(f"FAILED hair {hair} ({sex}): {exc.args[0]} not found", file=sys.stderr)
+                    failed += 1
+                    continue
+                except (SprError, ActError, GrfError, ValueError) as exc:
+                    print(f"FAILED {head_base}: {exc}", file=sys.stderr)
+                    failed += 1
+                    continue
+                meta.update({"job": args.job, "sex": sex, "hair": hair,
+                             "source": {"body": body_base, "head": head_base}})
+                stem = f"job{args.job}_{sex}_hair{hair}"
+                (out_dir / f"{stem}.png").write_bytes(encode_png(w, h, rgba))
+                (out_dir / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
+                print(f"wrote {stem}.png ({w}x{h}, {meta['frame_count']} frames, cell {meta['cell'][0]}x{meta['cell'][1]})")
+                written += 1
+    print(f"{written} sheet(s) in {out_dir}" + (f", {failed} failed" if failed else ""))
+    return 1 if failed or not written else 0
+
+
 def cmd_header(args) -> int:
     """Print the raw header of single GRF files, even unsupported versions."""
     for p in args.files:
@@ -143,13 +226,24 @@ def main(argv=None) -> int:
     p = sub.add_parser("extract")
     common(p)
     p.add_argument("--out", required=True)
+    p = sub.add_parser("sprite", help="body + head sprite sheets for the app")
+    p.add_argument("--client", required=True)
+    p.add_argument("--data-ini", default="data.ini")
+    p.add_argument("--no-data-folder", action="store_true")
+    p.add_argument("--out", required=True, help="output folder, e.g. assets/sprites")
+    p.add_argument("--job", type=int, default=0, help="job id (0 = Novice)")
+    p.add_argument("--body", help="Korean body sprite name, overrides the job table")
+    p.add_argument("--sex", default="m,f", help="m, f or m,f")
+    p.add_argument("--hair", default="all", help="hair ids: all, 1, 1-5 or 1,4,7")
+    p.add_argument("--max-hair", type=int, default=40, help="highest hair id tried with --hair all")
     p = sub.add_parser("header")
     p.add_argument("files", nargs="+")
 
     args = ap.parse_args(argv)
     try:
-        return {"info": cmd_info, "list": cmd_list, "extract": cmd_extract, "header": cmd_header}[args.cmd](args)
-    except (ClientFsError, GrfError) as exc:
+        return {"info": cmd_info, "list": cmd_list, "extract": cmd_extract,
+                "sprite": cmd_sprite, "header": cmd_header}[args.cmd](args)
+    except (ClientFsError, GrfError, SprError, ActError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
