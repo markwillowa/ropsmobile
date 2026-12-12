@@ -67,6 +67,11 @@ python3 tools/assetgen/assetgen.py header  raw_assets/data.grf
 
 `extract` reports each file it can't read as `FAILED <path>: <reason>` and exits with status 1 if any failed.
 
+`sprite` prints `wrote job0_<sex>_hair<n>.png (...)` per sheet and `FAILED ...` for a missing or unreadable body
+or head; it exits with status 1 if any failed or none were written. The JSON is always UTF-8 (the Korean source
+paths are in it), so it works on a Windows server whose default encoding is cp1252. On Windows, write to a
+relative folder such as `--out build/sprites`.
+
 ## Supported
 
 - GRF **0x200**: plain, header-encrypted (`0x04`) and mixed-encrypted (`0x02`) entries.

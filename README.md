@@ -437,22 +437,30 @@ Files are looked up like the Windows client does: loose `data/` first, then the 
 order (lowest number first), case-insensitive. Use `--no-data-folder` to read only the GRFs. See
 `tools/assetgen/README.md` for every command and option.
 
-### 10.3 Run step 2 (player sprites) on the EC2 server
+### 10.3 Run step 2 (player sprites) on the EC2 server (Windows)
 
 `assetgen.py sprite` reads the body (`data\sprite\인간족\몸통\<남|여>\초보자_<남|여>`) and every head
 (`...\머리통\<남|여>\<n>_<남|여>`) and draws the head onto the body at the body's anchor, as roBrowserLegacy
 does. Each sex and hair combination becomes one sheet, `job0_<m|f>_hair<n>.png` + `.json`. The sheet holds
-13 actions (idle, walk, sit, attack, cast, ...) in all 8 directions:
+13 actions (idle, walk, sit, attack, cast, ...) in all 8 directions.
 
-```bash
-python3 tools/assetgen/assetgen.py sprite --client raw_assets --out /tmp/rops_sprites
+On the Windows EC2 server, in PowerShell from `C:\ropsmobile`:
+
+```powershell
+git pull
+python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites
+Compress-Archive -Force build/sprites/* build/sprites.zip
 ```
 
-Use `--sex m` and `--hair 1-5` to build fewer sheets. Each sheet takes a few seconds in pure Python. Copy the
-output into `assets/sprites/` on the machine that exports the APK, for example from the Mac:
+`build/` is git-ignored, so the sheets never reach the repo. Use `--sex m` and `--hair 1-5` to build fewer
+sheets. Each sheet takes a few seconds in pure Python. Each sheet's line reads `wrote job0_m_hair1.png (...)`,
+and the last line counts the sheets and any failures.
+
+Copy `build\sprites.zip` to the Mac that exports the APK, through your RDP session or with `scp` if OpenSSH
+Server is enabled on the instance. Then unzip it into `assets/sprites/`:
 
 ```bash
-scp -r <ec2-user>@<ec2-host>:/tmp/rops_sprites/. assets/sprites/
+unzip -o ~/Downloads/sprites.zip -d assets/sprites/
 ```
 
 Then open the project in Godot once so it imports the PNGs, and export. At map entry the app picks the sheet
@@ -460,6 +468,11 @@ for the character's job, sex (account sex) and hair style (`head`). It tries `us
 step 4), then `res://assets/sprites/`. If no sheet matches, it falls back to the Novice sheet, then to any
 hair, then to the procedural placeholder. `assets/sprites/*` is git-ignored: the sheets are Gravity's art and
 are never committed. They are only in your local APK until step 4 downloads them instead.
+
+**If `sprite` stops with `UnicodeEncodeError: 'charmap' codec can't encode characters`**, the server has a copy
+from before the fix: the sheet JSON is now always written as UTF-8 (Windows defaults to cp1252, which has no
+Korean). Run `git pull` and try again. If it still fails, share the full
+traceback. It shows only paths, never file contents.
 
 ### 10.4 Other local folders
 

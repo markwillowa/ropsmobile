@@ -189,7 +189,8 @@ def cmd_sprite(args) -> int:
                              "source": {"body": body_base, "head": head_base}})
                 stem = f"job{args.job}_{sex}_hair{hair}"
                 (out_dir / f"{stem}.png").write_bytes(encode_png(w, h, rgba))
-                (out_dir / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
+                (out_dir / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),
+                                                      encoding="utf-8")
                 print(f"wrote {stem}.png ({w}x{h}, {meta['frame_count']} frames, cell {meta['cell'][0]}x{meta['cell'][1]})")
                 written += 1
     print(f"{written} sheet(s) in {out_dir}" + (f", {failed} failed" if failed else ""))
@@ -209,6 +210,10 @@ def cmd_header(args) -> int:
 
 
 def main(argv=None) -> int:
+    # Korean paths must not crash output on a Windows cp1252 console or a redirected pipe.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
