@@ -3,7 +3,9 @@
 *.tmp
 *.export_presets.bak
 android/build/
-build/
+# build/ holds the APK and the resource server's files (build/sprites, manifests); only its .gdignore is kept
+build/*
+!build/.gdignore
 *.apk
 *.aab
 *.keystore
@@ -26,3 +28,9 @@ assets/sprites/*
 
 # Python bytecode from tools/
 __pycache__/
+
+# Resource server: local config (TLS paths), logs, and any certificate or key
+tools/resource_server/config.json
+logs/
+*.pem
+*.key

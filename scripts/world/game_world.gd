@@ -150,7 +150,9 @@ func _on_map_entered(_map_name: String, grid_pos: Vector2i) -> void:
 		if sex < 0:
 			sex = session.sex # older packets carry no per-character sex; use the account's
 		if not player_actor.apply_look(job, sex, hair):
-			print("SpriteActor: no RO sprite sheet for job %d, sex %d, hair %d; using the placeholder" % [job, sex, hair])
+			var waiting := SpriteSheet.is_downloading(SpriteSheet.player_stem(job, sex, hair))
+			print("SpriteActor: no RO sprite sheet for job %d, sex %d, hair %d; using the placeholder%s"
+				% [job, sex, hair, " until the download finishes" if waiting else ""])
 	player_actor.snap_to_cell(grid_pos)
 	camera_rig.set_target(player_actor, true)
 	if target_marker != null:
@@ -183,6 +185,12 @@ func _clear_units() -> void:
 		if is_instance_valid(actor):
 			actor.queue_free()
 	_unit_actors.clear()
+	# Sheets of the old map's units are released once those actors are gone.
+	call_deferred("_prune_sheets")
+
+
+func _prune_sheets() -> void:
+	SpriteSheet.prune_unused()
 
 
 func _on_unit_appeared(unit: Dictionary) -> void:

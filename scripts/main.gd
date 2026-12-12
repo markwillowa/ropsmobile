@@ -5,6 +5,9 @@ extends Node
 const LOCAL_CONFIG_PATH := "res://config/local_server.cfg"
 
 var session: GameSession
+var resource_client: ResourceClient
+var asset_cache: AssetCache
+var _resource_host_override := ""
 var _pending_ground_skill_id: int = 0
 
 @onready var game_world: GameWorld = $GameWorld
@@ -28,6 +31,8 @@ func _ready() -> void:
 	var profile: ProtocolProfile = cfg_res["profile"]
 	var endpoint: Dictionary = cfg_res["endpoint"]
 
+	_setup_resources(str(endpoint.get("host", "")))
+
 	session = GameSession.new(profile, TcpTransport.new())
 	session.auto_select_single_server = false
 	session.name = "GameSession"
@@ -41,6 +46,28 @@ func _ready() -> void:
 
 	login_screen.set_defaults(str(endpoint.get("host", "52.63.183.124")), int(endpoint.get("login_port", 6900)), profile)
 	_show_only_screen("login")
+
+
+## Resource server (sprite downloads): [resources] in config/local_server.cfg. The host
+## defaults to the game server the player logs in to; port 7338 and HTTPS by default.
+func _setup_resources(default_host: String) -> void:
+	var res := {}
+	var cfg := ConfigFile.new()
+	if FileAccess.file_exists(LOCAL_CONFIG_PATH) and cfg.load(LOCAL_CONFIG_PATH) == OK and cfg.has_section("resources"):
+		for key in cfg.get_section_keys("resources"):
+			res[key] = cfg.get_value("resources", key)
+	_resource_host_override = str(res.get("host", "")).strip_edges()
+	res["host"] = _resource_host_override if not _resource_host_override.is_empty() else default_host
+	resource_client = ResourceClient.new()
+	resource_client.name = "ResourceClient"
+	add_child(resource_client)
+	resource_client.configure(res)
+	asset_cache = AssetCache.new()
+	asset_cache.name = "AssetCache"
+	asset_cache.client = resource_client
+	asset_cache.max_cache_bytes = maxi(int(res.get("max_cache_mb", 256)), 16) * 1024 * 1024
+	asset_cache.verbose = bool(res.get("verbose", false))
+	add_child(asset_cache)
 
 
 ## The export already pins sensor-landscape via project settings; this repeats it
@@ -119,6 +146,10 @@ func _connect_signals() -> void:
 
 func _on_login_requested(host: String, port: int, username: String, password: String) -> void:
 	login_screen.set_busy(true)
+	if _resource_host_override.is_empty() and resource_client.host != host.strip_edges():
+		resource_client.host = host.strip_edges()
+		asset_cache.server_changed()
+		print("[ResourceClient] Resource server %s" % resource_client.base_url())
 	session.begin_login(host, port, username, password)
 
 

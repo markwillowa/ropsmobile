@@ -6,6 +6,7 @@ extends Control
 
 const MAX_ZOOM := 4.0
 const HINT_NO_SHEET := "No sprite sheet yet\n(README 10.4)"
+const HINT_DOWNLOADING := "Downloading sprite..."
 
 ## Sheet action to show ("idle", "walk", "sit"...). Animates when it has several frames.
 @export var action: String = "idle"
@@ -18,6 +19,10 @@ var _sheet: SpriteSheet = null
 var _look := Vector3i(-1, -1, -1) # job, sex, hair
 var _anim_time: float = 0.0
 var _frame_index: int = 0
+# Bumped on every look change. A download that lands re-resolves only the current look, so a
+# slow download for a look the player already clicked past can never replace a newer one.
+var _generation: int = 0
+var _watched: Array[String] = []
 
 
 func _ready() -> void:
@@ -32,6 +37,9 @@ func set_look(job: int, sex: int, hair: int) -> bool:
 	var look := Vector3i(job, sex, hair)
 	if look != _look:
 		_look = look
+		_generation += 1
+		_watched = SpriteSheet.player_wanted_stems(job, sex, hair)
+		_connect_cache()
 		_sheet = SpriteSheet.find_player(job, sex, hair)
 		_anim_time = 0.0
 		_frame_index = 0
@@ -41,8 +49,45 @@ func set_look(job: int, sex: int, hair: int) -> bool:
 
 func clear_look() -> void:
 	_look = Vector3i(-1, -1, -1)
+	_generation += 1
+	_watched.clear()
 	_sheet = null
 	queue_redraw()
+
+
+func _connect_cache() -> void:
+	var cache := AssetCache.instance
+	if cache == null:
+		return
+	if not cache.sprite_ready.is_connected(_on_sprite_ready):
+		cache.sprite_ready.connect(_on_sprite_ready)
+		cache.sprite_failed.connect(_on_sprite_failed)
+
+
+func _on_sprite_ready(sheet_stem: String) -> void:
+	if _look.x < 0 or not _watched.has(sheet_stem):
+		return
+	var generation := _generation
+	var sheet := SpriteSheet.find_player(_look.x, _look.y, _look.z)
+	if generation != _generation:
+		return
+	if sheet != _sheet:
+		_sheet = sheet
+		_frame_index = 0
+		print("[SpritePreview] Character preview refreshed: %s" % (sheet.stem if sheet != null else "none"))
+	queue_redraw()
+
+
+func _on_sprite_failed(sheet_stem: String, _reason: String) -> void:
+	if _watched.has(sheet_stem):
+		queue_redraw() # the hint changes from "Downloading" to "No sprite sheet yet"
+
+
+func _is_downloading() -> bool:
+	for w in _watched:
+		if SpriteSheet.is_downloading(w):
+			return true
+	return false
 
 
 func has_sheet() -> bool:
@@ -79,7 +124,8 @@ func _draw() -> void:
 	if _sheet == null:
 		var font := get_theme_default_font()
 		var fs := get_theme_default_font_size()
-		draw_multiline_string(font, Vector2(0, size.y * 0.5 - fs), HINT_NO_SHEET, HORIZONTAL_ALIGNMENT_CENTER,
+		var hint := HINT_DOWNLOADING if _is_downloading() else HINT_NO_SHEET
+		draw_multiline_string(font, Vector2(0, size.y * 0.5 - fs), hint, HORIZONTAL_ALIGNMENT_CENTER,
 			size.x, fs, -1, Color(0.45, 0.40, 0.33, 0.9))
 		return
 	var frames := _sheet.frames(action, direction)

@@ -3,6 +3,34 @@ extends SceneTree
 ## Run with: godot --headless --path . --script res://tests/run_tests.gd
 
 var _failures: Array[String] = []
+
+
+## Stands in for ResourceClient: serves files from a dictionary when flush() is called.
+class FakeResourceClient:
+	extends RefCounted
+	var files: Dictionary = {}   # rel path -> PackedByteArray
+	var enabled := true
+	var queued: Array = []
+	var fetch_count: Dictionary = {}
+
+	func is_enabled() -> bool:
+		return enabled
+
+	func fetch(rel: String, dest: String, cb: Callable) -> void:
+		fetch_count[rel] = int(fetch_count.get(rel, 0)) + 1
+		queued.append([rel, dest, cb])
+
+	func flush() -> void:
+		while not queued.is_empty():
+			var job: Array = queued.pop_front()
+			var rel: String = job[0]
+			if not files.has(rel):
+				(job[2] as Callable).call(false, "not found on the resource server", 404)
+				continue
+			var f := FileAccess.open(str(job[1]), FileAccess.WRITE)
+			f.store_buffer(files[rel])
+			f.close()
+			(job[2] as Callable).call(true, "", 200)
 var _passed: int = 0
 
 
@@ -18,6 +46,8 @@ func _init() -> void:
 	_test_session_refused_login_and_resume_drop()
 	_test_generated_length_tables()
 	_test_unit_packets()
+	_test_sprite_sheet_validation()
+	_test_asset_cache()
 	# Scene tests need the tree running (nodes added in _init get no _ready), so they run
 	# on the first frame and then print the summary.
 	process_frame.connect(_run_scene_tests, CONNECT_ONE_SHOT)
@@ -997,6 +1027,141 @@ func _test_unit_packets() -> void:
 		_assert_eq(events[2], ["acted", 2000002, 17], "Player hit the monster")
 		_assert_eq(events[3], ["vanished", 501, 1], "Monster died")
 	_assert(not session.units.has(501), "Dead monster removed from session.units")
+
+
+static func _fixture_sheet(color: Color) -> Dictionary:
+	var img := Image.create(4, 2, false, Image.FORMAT_RGBA8)
+	img.fill(color)
+	var png := img.save_png_to_buffer()
+	var meta := {"format": "rops-sprite-1", "cell": [2, 2], "origin": [1, 2], "columns": 2,
+		"pixels_per_cell": 35, "actions": {"idle": {"delay_ms": 100, "dirs": [[0, 1], [1], [0], [1], [0], [1], [0], [1]]}}}
+	return {"png": png, "json": JSON.stringify(meta).to_utf8_buffer()}
+
+
+static func _sha(bytes: PackedByteArray) -> String:
+	var h := HashingContext.new()
+	h.start(HashingContext.HASH_SHA256)
+	h.update(bytes)
+	return h.finish().hex_encode()
+
+
+static func _manifest_entry(stem: String, sheet: Dictionary, version: String) -> Dictionary:
+	return {"type": "character_sprite", "version": version, "files": [
+		{"path": "sprites/%s.png" % stem, "size": (sheet["png"] as PackedByteArray).size(), "sha256": _sha(sheet["png"])},
+		{"path": "sprites/%s.json" % stem, "size": (sheet["json"] as PackedByteArray).size(), "sha256": _sha(sheet["json"])},
+	]}
+
+
+func _test_sprite_sheet_validation() -> void:
+	var ok_meta := {"format": "rops-sprite-1", "cell": [2, 2], "origin": [1, 2], "columns": 2,
+		"actions": {"idle": {"dirs": [[0, 1]]}}}
+	_assert_eq(SpriteSheet.validate_meta(ok_meta, 4, 2), "", "Valid sheet metadata accepted")
+	var bad_frame := ok_meta.duplicate(true)
+	bad_frame["actions"] = {"idle": {"dirs": [[0, 7]]}}
+	_assert(not SpriteSheet.validate_meta(bad_frame, 4, 2).is_empty(), "Frame index outside the image rejected")
+	var bad_cell := ok_meta.duplicate(true)
+	bad_cell["cell"] = [0, 2]
+	_assert(not SpriteSheet.validate_meta(bad_cell, 4, 2).is_empty(), "Zero cell size rejected")
+	_assert(not SpriteSheet.validate_meta({"format": "other"}, 4, 2).is_empty(), "Wrong format rejected")
+	var clean := SpriteSheet._sanitized_actions({"idle": {"dirs": [[0, 9, -1, "x", 1.0]], "delay_ms": 90}}, 2, "test")
+	_assert_eq(clean["idle"]["dirs"][0], [0, 1], "Out-of-range and non-numeric frames dropped at load")
+	_assert_eq(SpriteSheet.player_stem(7, 1, 3), "job7_m_hair3", "Player stem")
+	_assert_eq(SpriteSheet.player_wanted_stems(7, 0, 3), ["job7_f_hair3", "job0_f_hair3"], "Wanted stems: exact, then Novice")
+	_assert(SpriteSheet.load_stem("job9990_m_hair1") == null, "Unknown sheet is a miss")
+	_assert(SpriteSheet._missing.has("job9990_m_hair1"), "Miss remembered for a while")
+	SpriteSheet.invalidate("job9990_m_hair1")
+	_assert(not SpriteSheet._missing.has("job9990_m_hair1"), "invalidate forgets the miss (never permanent)")
+
+
+func _test_asset_cache() -> void:
+	var stem := "job9991_m_hair1"
+	var other := "job9992_f_hair2"
+	var red := _fixture_sheet(Color.RED)
+	var blue := _fixture_sheet(Color.BLUE)
+	var client := FakeResourceClient.new()
+	var cache := AssetCache.new()
+	cache.client = client
+	cache.setup_storage()
+	cache.forget(stem)
+	cache.forget(other)
+	var prev_instance := AssetCache.instance
+	AssetCache.instance = cache
+	var ready_stems: Array = []
+	var failed_stems: Array = []
+	cache.sprite_ready.connect(func(s): ready_stems.append(s))
+	cache.sprite_failed.connect(func(s, _r): failed_stems.append(s))
+
+	var manifest := {"schema_version": 1, "resources": {"sprites/" + stem: _manifest_entry(stem, red, "v1")}}
+	client.files["sprites/manifest.json"] = JSON.stringify(manifest).to_utf8_buffer()
+	client.files["sprites/%s.png" % stem] = red["png"]
+	client.files["sprites/%s.json" % stem] = red["json"]
+
+	# miss -> manifest -> download -> verify -> publish
+	_assert_eq(cache.request_sprite(stem), AssetCache.Status.PENDING, "Cache miss waits for the manifest")
+	_assert_eq(cache.request_sprite(stem), AssetCache.Status.PENDING, "Second request while pending")
+	client.flush()
+	_assert_eq(int(client.fetch_count.get("sprites/manifest.json", 0)), 1, "Manifest fetched once")
+	client.flush()
+	_assert_eq(int(client.fetch_count.get("sprites/%s.png" % stem, 0)), 1, "PNG downloaded exactly once (deduplicated)")
+	_assert(ready_stems.has(stem), "sprite_ready after a verified download")
+	_assert(cache.has_local(stem), "Sheet pair published to user://sprites")
+	var sheet := SpriteSheet.load_stem(stem)
+	_assert(sheet != null and sheet.cell == Vector2i(2, 2), "Downloaded sheet loads with runtime PNG decoding")
+	_assert_eq(cache.request_sprite(stem), AssetCache.Status.READY, "Cache hit after download")
+
+	# not on the server
+	_assert_eq(cache.request_sprite(other), AssetCache.Status.MISSING, "Sheet not in the manifest is missing")
+
+	# a corrupt update is rejected and the old copy survives
+	manifest["resources"]["sprites/" + stem] = _manifest_entry(stem, blue, "v2")
+	client.files["sprites/%s.png" % stem] = red["png"] # wrong bytes for v2's checksum
+	client.files["sprites/%s.json" % stem] = blue["json"]
+	cache._manifest = manifest["resources"]
+	_assert_eq(cache.request_sprite(stem), AssetCache.Status.PENDING, "Newer version triggers an update")
+	client.flush()
+	_assert(failed_stems.has(stem), "Checksum mismatch rejected")
+	_assert(cache.has_local(stem), "Previous valid copy kept after a failed update")
+	_assert_eq(str(cache._index[stem]["version"]), "v1", "Index still points at the old version")
+	_assert_eq(cache.request_sprite(stem), AssetCache.Status.READY, "Failed update retried later, old copy used meanwhile")
+
+	# the retry window passes and a good update replaces the sheet
+	cache._failed.erase(stem)
+	client.files["sprites/%s.png" % stem] = blue["png"]
+	ready_stems.clear()
+	cache.request_sprite(stem)
+	client.flush()
+	_assert(ready_stems.has(stem), "Valid update published")
+	_assert_eq(str(cache._index[stem]["version"]), "v2", "Index updated to the new version")
+
+	# interrupted download: only one file arrives
+	var half := "job9993_m_hair1"
+	manifest["resources"]["sprites/" + half] = _manifest_entry(half, red, "v1")
+	cache._manifest = manifest["resources"]
+	client.files["sprites/%s.png" % half] = red["png"]
+	cache.request_sprite(half)
+	client.flush()
+	_assert(failed_stems.has(half), "Incomplete pair rejected")
+	_assert(not cache.has_local(half), "Incomplete pair not published")
+
+	# offline: downloads off, cached sheet still served
+	client.enabled = false
+	_assert_eq(cache.request_sprite(stem), AssetCache.Status.READY, "Cached sheet available offline")
+	_assert_eq(cache.request_sprite(half), AssetCache.Status.MISSING, "Uncached sheet missing offline")
+	client.enabled = true
+
+	# a stale download does not replace a newer preview selection
+	var preview := SpritePreview.new()
+	preview.set_look(9991, 1, 1)
+	preview.set_look(9992, 0, 2)
+	preview._on_sprite_ready(stem)
+	_assert_eq(preview._look, Vector3i(9992, 0, 2), "Late download for an old look ignored")
+	_assert(preview._sheet == null or preview._sheet.stem != stem, "Old look's sheet not shown for the new look")
+	preview.free()
+
+	cache.forget(stem)
+	cache.forget(half)
+	AssetCache.instance = prev_instance
+	cache.free()
 
 
 ## The joystick path end to end: a stick vector reaches GameWorld, which sends CZ_REQUEST_MOVE.

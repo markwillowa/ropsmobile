@@ -5,7 +5,8 @@ extends Node3D
 ##
 ## Uses a RO body + head sheet built by `tools/assetgen/assetgen.py sprite` when one is found
 ## (user://sprites/ first, then res://assets/sprites/), with 8 directions picked relative to the
-## camera like roBrowser does. Without one it draws the procedural placeholder.
+## camera like roBrowser does. Without one it draws the procedural placeholder, and when the
+## resource server delivers the sheet (AssetCache.sprite_ready) it switches to it on its own.
 
 
 enum AnimState {
@@ -38,6 +39,12 @@ var _last_action := ""
 var _last_dir := -1
 var _action_name := ""
 var _action_hold := false # keep the last frame (dead) instead of returning to idle
+
+# What apply_look / apply_mob_look asked for, so a sheet that finishes downloading later can be
+# picked up. Only stems of the current look are watched, so an old download never wins.
+var _look_kind := ""          # "player", "mob" or ""
+var _look_args: Array = []
+var _watched: Array[String] = []
 
 
 func _ready() -> void:
@@ -97,15 +104,50 @@ func _build_visuals() -> void:
 	add_child(_name_label)
 
 
-## Loads the RO sprite for this look (SpriteSheet.find_player). Returns true when found.
+## Loads the RO sprite for this look (SpriteSheet.find_player). Returns true when a sheet is
+## shown now; a missing or newer sheet may still arrive from the resource server.
 ## sex: 1 = male, 0 = female (rAthena).
 func apply_look(job: int, sex: int, hair: int) -> bool:
-	return _use_sheet(SpriteSheet.find_player(job, sex, hair))
+	_look_kind = "player"
+	_look_args = [job, sex, hair]
+	var sheet := SpriteSheet.find_player(job, sex, hair)
+	_watch(SpriteSheet.player_wanted_stems(job, sex, hair), sheet)
+	return _use_sheet(sheet)
 
 
-## Loads a monster sheet (mob<id> from `assetgen.py mob`). Returns true when found.
+## Loads a monster sheet (mob<id> from `assetgen.py mob`). Returns true when shown now.
 func apply_mob_look(mob_id: int) -> bool:
-	return _use_sheet(SpriteSheet.find_mob(mob_id))
+	_look_kind = "mob"
+	_look_args = [mob_id]
+	var sheet := SpriteSheet.find_mob(mob_id)
+	var stems: Array[String] = ["mob%d" % mob_id]
+	_watch(stems, sheet)
+	return _use_sheet(sheet)
+
+
+## Remembers which sheets could still improve this look (all of them; the exact one may also be
+## replaced by a newer version) and listens for them.
+func _watch(stems: Array[String], _current: SpriteSheet) -> void:
+	_watched = stems
+	var cache := AssetCache.instance
+	if cache != null and not cache.sprite_ready.is_connected(_on_sprite_ready):
+		cache.sprite_ready.connect(_on_sprite_ready)
+
+
+func _on_sprite_ready(sheet_stem: String) -> void:
+	if not _watched.has(sheet_stem) or not is_inside_tree():
+		return
+	var sheet: SpriteSheet = null
+	match _look_kind:
+		"player":
+			sheet = SpriteSheet.find_player(int(_look_args[0]), int(_look_args[1]), int(_look_args[2]))
+		"mob":
+			sheet = SpriteSheet.find_mob(int(_look_args[0]))
+	if sheet != null and sheet != _sheet:
+		var state := _anim_state
+		_use_sheet(sheet)
+		_anim_state = state
+		print("[SpriteActor] Character sprite refreshed: %s" % sheet.stem)
 
 
 ## Tints the procedural placeholder (used for units without a sheet).

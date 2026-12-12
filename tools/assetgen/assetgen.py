@@ -12,6 +12,7 @@ Usage:
     python3 tools/assetgen/assetgen.py extract --client /path/to/kRO --grep "data\\prontera." --out /tmp/out
     python3 tools/assetgen/assetgen.py sprite  --client /path/to/kRO --out build/sprites
     python3 tools/assetgen/assetgen.py mob     --client /path/to/kRO --out build/sprites --ids 1002,1007
+    python3 tools/assetgen/assetgen.py manifest --dir build
 
 Options:
     --data-ini NAME     ini file to read (default data.ini)
@@ -24,6 +25,7 @@ import argparse
 import collections
 import fnmatch
 import json
+import os
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -33,6 +35,7 @@ from act import ActError, parse_act  # noqa: E402
 from clientfs import ClientFS, ClientFsError  # noqa: E402
 from grf import GrfError, read_header  # noqa: E402
 from pngio import encode_png  # noqa: E402
+import manifest as manifest_mod  # noqa: E402
 from mobdb import read_mob_db, read_sprite_overrides  # noqa: E402
 from rosprite import MOB_GROUP_NAMES, Part, build_sheet  # noqa: E402
 from spr import SprError, parse_spr  # noqa: E402
@@ -161,6 +164,35 @@ def _parse_hair(value: str):
     return sorted(ids)
 
 
+def _write_sheet(out_dir: Path, stem: str, png: bytes, meta: dict) -> None:
+    """Writes a sheet pair: each file goes to a temporary name first and is renamed into place,
+    PNG before JSON (the app and the manifest only see a sheet once its JSON exists)."""
+    for name, data in ((f"{stem}.png", png),
+                       (f"{stem}.json", json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))):
+        tmp = out_dir / f".{name}.tmp"
+        tmp.write_bytes(data)
+        os.replace(tmp, out_dir / name)
+
+
+def _refresh_manifest(args, out_dir: Path) -> None:
+    """After a run into build/<category>, rebuilds the resource server's manifests."""
+    if getattr(args, "no_manifest", False):
+        return
+    root = out_dir.resolve().parent
+    if out_dir.name in manifest_mod.CATEGORIES and (root.name == "build" or (root / manifest_mod.MANIFEST_NAME).exists()):
+        manifest_mod.refresh(root, [out_dir.name])
+
+
+def cmd_manifest(args) -> int:
+    """Rebuilds the resource manifests under --dir (normally build)."""
+    root = Path(args.dir)
+    if not root.is_dir():
+        print(f"no such folder: {root}", file=sys.stderr)
+        return 2
+    manifest_mod.refresh(root)
+    return 0
+
+
 def cmd_sprite(args) -> int:
     """Body + head sprite sheets (PNG + JSON) that the app's SpriteActor loads."""
     jobs = sorted(JOB_BODY_NAMES) if args.job == "all" else sorted(set(_parse_hair(args.job)))
@@ -220,12 +252,12 @@ def cmd_sprite(args) -> int:
                         continue
                     meta.update({"job": job, "sex": sex, "hair": hair,
                                  "source": {"body": body_base, "head": head_base}})
-                    (out_dir / f"{stem}.png").write_bytes(encode_png(w, h, rgba))
-                    (out_dir / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),
-                                                          encoding="utf-8")
+                    _write_sheet(out_dir, stem, encode_png(w, h, rgba), meta)
                     print(f"wrote {stem}.png ({w}x{h}, {meta['frame_count']} frames, cell {meta['cell'][0]}x{meta['cell'][1]})")
                     written += 1
     print(f"{written} sheet(s) in {out_dir}" + (f", {failed} failed" if failed else ""))
+    if written:
+        _refresh_manifest(args, out_dir)
     return 1 if failed or not written else 0
 
 
@@ -277,9 +309,7 @@ def cmd_mob(args) -> int:
                 continue
             meta.update({"mob_id": mob_id, "aegis_name": mob.aegis_name, "name": mob.name,
                          "source": {"body": base}})
-            (out_dir / f"{stem}.png").write_bytes(encode_png(w, h, rgba))
-            (out_dir / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),
-                                                  encoding="utf-8")
+            _write_sheet(out_dir, stem, encode_png(w, h, rgba), meta)
             print(f"wrote {stem}.png  {mob.aegis_name} ({w}x{h}, {meta['frame_count']} frames)")
             written += 1
     if missing:
@@ -290,6 +320,8 @@ def cmd_mob(args) -> int:
           + (f", {skipped} already there" if skipped else "")
           + (f", {len(missing)} missing" if missing else "")
           + (f", {failed} failed" if failed else ""))
+    if written:
+        _refresh_manifest(args, out_dir)
     return 1 if failed or (not written and not skipped) else 0
 
 
@@ -338,6 +370,7 @@ def main(argv=None) -> int:
     p.add_argument("--hair", default="all", help="hair ids: all, 1, 1-5 or 1,4,7")
     p.add_argument("--max-hair", type=int, default=40, help="highest hair id tried with --hair all")
     p.add_argument("--skip-existing", action="store_true", help="leave sheets that are already in --out")
+    p.add_argument("--no-manifest", action="store_true", help="do not refresh build/manifest.json afterwards")
     sub.add_parser("jobs", help="list job ids and their body sprite names")
     p = sub.add_parser("mob", help="monster sprite sheets for the app")
     p.add_argument("--client", required=True)
@@ -351,13 +384,17 @@ def main(argv=None) -> int:
     p.add_argument("--sprite-names", help="file of 'id sprite_name' lines for monsters whose sprite "
                                           "is not the AegisName in lower case")
     p.add_argument("--skip-existing", action="store_true", help="leave sheets that are already in --out")
+    p.add_argument("--no-manifest", action="store_true", help="do not refresh build/manifest.json afterwards")
+    p = sub.add_parser("manifest", help="rebuild the resource server manifests (build/manifest.json)")
+    p.add_argument("--dir", default="build", help="resource root holding sprites/ (default build)")
     p = sub.add_parser("header")
     p.add_argument("files", nargs="+")
 
     args = ap.parse_args(argv)
     try:
         return {"info": cmd_info, "list": cmd_list, "extract": cmd_extract,
-                "sprite": cmd_sprite, "jobs": cmd_jobs, "mob": cmd_mob, "header": cmd_header}[args.cmd](args)
+                "sprite": cmd_sprite, "jobs": cmd_jobs, "mob": cmd_mob, "header": cmd_header,
+                "manifest": cmd_manifest}[args.cmd](args)
     except (ClientFsError, GrfError, SprError, ActError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

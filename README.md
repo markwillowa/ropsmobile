@@ -16,6 +16,7 @@ Built from scratch without forking `roBrowserLegacy`, embedding a WebView, or wr
 9. [Device verification checklist](#9-device-verification-checklist)
 10. [Assets from the kRO client (server-side pipeline)](#10-assets-from-the-kro-client-server-side-pipeline)
 11. [Architecture](#11-architecture)
+12. [Resource server (sprite downloads, port 7338)](#12-resource-server-sprite-downloads-port-7338)
 
 ---
 
@@ -37,6 +38,11 @@ Built from scratch without forking `roBrowserLegacy`, embedding a WebView, or wr
 2026-12-12), as do the asset pipeline's Python tests. APK export from this revision, a live server connection
 and the physical-device checklist (section 9) have **not** been confirmed yet. Update this line as each one
 passes.
+
+**Resource server (section 12), 2026-12-12:** its Python tests pass on macOS (Python 3.9), and it was
+smoke-tested over HTTPS with a self-signed certificate on the same Mac. The Godot side (`ResourceClient`,
+`AssetCache`, the sprite refresh) and its new GDScript tests were written without a Godot install and have
+**not been run yet**: run section 5 before relying on them. Nothing has been tested on EC2 or on a phone.
 
 ---
 
@@ -280,6 +286,20 @@ sprites, `--sprite-names`, `--skip-existing`):
 python3 -m unittest discover -s tools/assetgen/tests -v
 ```
 
+The resource server (section 12) has its own tests: health, manifests, downloads with checksums and ETags,
+missing files, path traversal and other refused paths, a symlink that leads outside `build/`, methods other
+than GET/HEAD, 48 parallel requests, and a new sheet appearing after a manifest refresh:
+
+```bash
+python3 -m unittest discover -s tools/resource_server/tests -v
+```
+
+The GDScript suite also covers the sheet checks and `AssetCache` with a fake resource client: a miss that
+waits for the manifest, a single download for repeated requests, a corrupt update rejected with the old copy
+kept, a good update replacing it, an incomplete pair never published, offline use, and a late download not
+replacing a newer character-creation choice. It writes a few `job999x_*` test sheets to `user://sprites/` and
+removes them again.
+
 ---
 
 ## 6. Export (build) the APK
@@ -313,6 +333,20 @@ aapt dump badging build\rops-mobile-test.apk | findstr /C:"package:" /C:"native-
 
 `apksigner` must report a signer, and `native-code` must list your phone's ABI (`arm64-v8a` for almost all
 phones; `armeabi-v7a` for older 32-bit ones). The preset includes both.
+
+**What is left out of the APK.** The Android preset's **Resources** tab excludes
+`build/*, raw_assets/*, tools/*, tests/*, rathena/*, logs/*, *.key`, and `build/`, `raw_assets/`, `tools/` and
+`rathena/` also have a `.gdignore`, so the editor never imports them. Generated sheets, the kRO client, the
+Python tools, the resource server and any TLS private key therefore never reach the APK; the app downloads
+sheets at run time (section 12). `config/local_server.cfg` is the one extra file the preset adds
+(`include_filter`), and it holds no credentials. To check a build, list it:
+
+```bash
+unzip -l build/rops-mobile-test.apk | grep -Ei "sprites|\.py|\.grf|\.pem|\.key|local_server"
+```
+
+Only `local_server.cfg`, and sheets you copied into `assets/sprites/` yourself (section 10.6), should match.
+The APK size before and after this change has not been measured yet. There is only an Android preset; add the same exclude filter to any Windows preset you create.
 
 ---
 
@@ -360,7 +394,8 @@ On a physical Android phone, with the test server running:
 4. Open **Skills** → tap a skill → **Assign to Hotbar** → cast it → the server's result (or its rejection,
    e.g. not enough SP) is shown.
 5. Switch away from the app and back → the session resumes, or a **Reconnect** prompt appears.
-6. With player sheets installed (section 10.4): your character is the real Novice sprite and turns to face the
+6. With player sheets on the resource server (sections 10.4 and 12): your character is the real Novice sprite
+   (it may show a stand-in for a moment on first launch while the sheet downloads) and turns to face the
    way it walks. Rotate the camera: it keeps facing the same way on the map. Character Select and Create
    Character show the same sprite.
 7. Push the joystick: the character walks that way (relative to the camera), and keeps walking while the
@@ -386,7 +421,7 @@ use. The built-in procedural placeholders work without any.
 | 1 | Read the client: GRF 0x200 (all encryption modes), `data.ini` order, `data/` override, CP949 names | Done, tested on synthetic files; **not yet run on the real kRO client** |
 | 2 | Sprites: `.spr` + `.act` → PNG sheet + JSON for players (body + head) and monsters, loaded by `SpriteActor`; the app shows, moves, animates and removes monsters and other players from the server's unit packets | Done, tested on synthetic files and compiled rAthena structs; **not yet run on the real kRO client, in Godot or against the live server** |
 | 3 | Maps: `.gat` → walkability grid, `.gnd` + `.rsw` + `.rsm` → `.glb` (1 unit = 1 cell, `GridCoords.CELL_SIZE`) | Planned |
-| 4 | HTTP `manifest.json` on the server + `AssetCache` in the app, with placeholders as fallback | Planned |
+| 4 | Resource server on TCP 7338 with `manifest.json` + `ResourceClient`/`AssetCache` in the app, with placeholders as fallback (section 12) | Done, tested with Python tests and a local HTTPS run; **GDScript not run yet, not deployed to EC2, not tried on a phone** |
 
 ### 10.1 Where the kRO client lives
 
@@ -609,7 +644,11 @@ Then build them with `--ids 1001 --sprite-names build/sprite_names.txt`.
 ~1,000 monsters take about an hour. Use `--ids` for the monsters on the maps you test first, and
 `--skip-existing` to resume.
 
-### 10.6 Copy the sheets to the Mac and build the APK
+### 10.6 Copy the sheets to the Mac and build the APK (optional)
+
+**You no longer need this step.** With the resource server running (section 12), the app downloads the sheets
+it needs from `build/sprites` on the EC2 server. Bundling them is still possible for an offline build: the
+app uses `user://sprites/` (downloads) first and `res://assets/sprites/` second.
 
 On the server, zip everything in `build/sprites` (player and monster sheets together):
 
@@ -631,8 +670,10 @@ and they are never committed. They are only in your local APK until step 4 downl
 
 ### 10.7 How the app uses the sheets
 
-**Finding a sheet:** the app looks in `user://sprites/` first (step 4 will download there), then
-`res://assets/sprites/`.
+**Finding a sheet:** the app looks in `user://sprites/` first (where `AssetCache` stores downloads from the
+resource server), then `res://assets/sprites/`. When the exact sheet is not on the phone, or the server has a
+newer one, the app asks the resource server for it, shows the fallback below in the meantime, and switches to
+the real sheet as soon as it arrives, without a restart.
 
 | Unit (server object type) | Sheet it looks for | If none is found |
 |---|---|---|
@@ -669,9 +710,9 @@ All units are cleared when you change maps.
 | `UnicodeEncodeError: 'charmap' codec can't encode characters` | An older assetgen. JSON is now always written as UTF-8 (Windows defaults to cp1252, which has no Korean). `git pull` and run again. |
 | `MISSING <id> <AEGIS> (<name>)` after `mob` | No `.spr`/`.act` under that name. Add the real name with `--sprite-names` (section 10.5). |
 | `FAILED ...: not an SPR file` / `truncated ACT` | That file is damaged or a format version assetgen doesn't read. Send the line. It contains only the path. |
-| Monsters show as red stand-ins in the app | That `mob<id>` sheet is not in `assets/sprites/`. Check the Godot output for `GameWorld: no sheet mob<id>`, build that id, copy it and re-export. |
-| Your character is still the stand-in | No `job<job>_<m\|f>_hair<n>` and no `job0_*` sheet in the APK. Build them with `sprite`, unzip them into `assets/sprites/`, open the project in Godot so it imports them, and export again. The Godot output prints `SpriteActor: no RO sprite sheet for job …, sex …, hair …` with the exact look it searched for. |
-| "No sprite sheet yet" on Character Select | Same as above: the sheets aren't in this APK. |
+| Monsters show as red stand-ins in the app | The resource server has no `mob<id>` sheet, or the app cannot reach it. Check the Godot output for `GameWorld: no sheet mob<id>` and `[AssetCache]` lines, build that id with `mob`, and see section 12.8. |
+| Your character is still the stand-in | The resource server has no `job<job>_<m\|f>_hair<n>` and no `job0_*` sheet, or the app cannot reach it. Build them with `sprite` (the manifest refreshes itself) and check section 12.8. The Godot output prints `SpriteActor: no RO sprite sheet for job …, sex …, hair …` with the exact look it searched for. |
+| "No sprite sheet yet" on Character Select | Same as above. "Downloading sprite..." means the request is still running. |
 | Sprites look blurry | Their PNGs were imported before `project.godot` turned off VRAM compression. In Godot, select `assets/sprites/*.png` and choose **Reimport**, or delete `.godot/imported` and reopen. |
 | Sprites face the wrong way | Tell me the unit, the camera angle and the direction it walked. The mapping is in `SpriteActor._screen_direction()`. |
 
@@ -703,7 +744,11 @@ file contents.
 - **`scripts/protocol/`**: `ByteReader`, `ByteWriter`, `PacketBuffer` (stream framing), `PacketObfuscation`,
   `ProtocolProfile` (opcodes and lengths for the pinned version), `RAthenaPackets` (encoders/decoders).
 - **`scripts/protocol/generated/`**: server packet length tables generated by `tools/packetgen/` from rAthena.
-- **`tools/assetgen/`**: server-side asset pipeline (Python, standard library). Reads the kRO client via `data.ini`, the GRFs and `data/`, and builds player and monster sprite sheets (section 10).
+- **`tools/assetgen/`**: server-side asset pipeline (Python, standard library). Reads the kRO client via `data.ini`, the GRFs and `data/`, and builds player and monster sprite sheets (section 10). `manifest.py` writes the resource manifests.
+- **`tools/resource_server/`**: the resource server on TCP 7338 that sends `build/` files to the app (section 12).
+- **`scripts/resources/`**: `ResourceClient` (threaded HTTPRequests to the resource server) and `AssetCache`
+  (on-demand downloads into `user://sprites/`, checked before use). `Main` creates both; `AssetCache.instance`
+  is how `SpriteSheet` reaches it.
 - **`scripts/world/grid_coords.gd`**: the one place that converts RO cells `(gx, gy)` to Godot world `(wx, 0, wz)`.
 - **`scripts/session/`**: `GameSession` state machine and `SkillCatalog` metadata.
 - **`scripts/world/`, `scenes/world/`**: `GameWorld`, `CameraRig`, `SpriteActor`, `SpriteSheet` (finds,
@@ -732,3 +777,245 @@ file contents.
 
   `GameSession.party`, `guild` and `friends` and their `*_updated` signals are the hooks the windows
   already read; decoding those packets fills them in without UI changes.
+
+---
+
+## 12. Resource server (sprite downloads, port 7338)
+
+The sheets that `assetgen` writes to `build/sprites/` on the EC2 server reach the app through a small
+resource server that runs on the **same instance**, next to rAthena. No web host, S3, CDN or IIS is
+involved, and nothing is copied by hand. The app downloads only the sheets it is about to show, checks them,
+keeps them in `user://sprites/`, and draws them without a restart.
+
+```text
+EC2 (Windows)                                          Phone
+ login 6900 / char 6121 / map 5121  (rAthena, as configured)
+ resource server 7338  ── HTTPS ──>  ResourceClient ─> AssetCache ─> user://sprites/
+   └─ serves build/manifest.json,                          │  check size + SHA-256, JSON, PNG
+      build/sprites/manifest.json and the sheets           └─> SpriteSheet ─> character screens, world
+```
+
+This is our own simple HTTP(S) protocol. It is not roBrowserLegacy's or any other client's resource protocol.
+The rAthena servers and the game packets are unchanged.
+
+### 12.1 What the server serves
+
+| Request | Answer |
+|---|---|
+| `GET /health` | `{"status": "ok", "version", "uptime_s", "tls", "manifest": {...}}` |
+| `GET /status` | the same, plus request, byte, error and rejected-connection counters |
+| `GET /manifest.json` | index: each category's manifest with its SHA-256 and resource count |
+| `GET /sprites/manifest.json` | every complete sheet: `sprites/<stem>` → type, version, and its PNG and JSON with size and SHA-256 |
+| `GET /sprites/<stem>.png` / `.json` | the file, with `Content-Type`, `ETag` (its SHA-256), `X-Content-SHA256`, and `304` for `If-None-Match` |
+
+Everything else is refused. Only `GET` and `HEAD`, only `/<category>/<name>.<ext>` with a plain name (letters,
+digits, `_`, `-`), only the categories `sprites` (and `maps`, `models`, `textures`, reserved for later) and only
+their file types. Encoded characters, `..`, backslashes, sub-folders, hidden files and symlinks or junctions that
+lead outside the category folder get 400/403/404. The repository, `raw_assets/`, the GRFs, `config/`, logs and
+the server's own config are never reachable. The server refuses port 3338, and it refuses plain HTTP on a
+public address unless you pass `--allow-http`.
+
+Limits: 64 connections at once (`max_connections`, then `503`), a 30 s socket timeout, URLs up to 512
+characters. Files are streamed in 64 KB chunks. It is Python's threaded standard-library HTTP server behind
+those limits. That fits a few hundred players fetching small sheets. It is not hardened against a
+deliberate flood: keep the security group as tight as you can (12.5).
+
+### 12.2 Manifests
+
+`assetgen` refreshes the manifests after every `sprite` or `mob` run that writes into `build/sprites`, so a new
+sheet is published as soon as it is built. Sheets are written to a temporary name and renamed into place (PNG
+first, then JSON), the manifest lists a sheet only when both files exist, and manifests are replaced atomically.
+Checksums are cached by size and modification time in `build/.manifest_cache.json`, so a refresh hashes only
+changed files. The server reloads a manifest within 5 s of it changing, without a restart.
+
+Rebuild them by hand (after copying sheets in yourself, for example):
+
+```powershell
+python tools/assetgen/assetgen.py manifest --dir build
+```
+
+`--no-manifest` on `sprite` or `mob` skips the refresh.
+
+### 12.3 Set it up on EC2 (PowerShell, from `C:\ropsmobile`)
+
+Nothing below has been run on the instance yet. Check each step's output. The commands say `python`; use
+`python3` instead if that is what starts Python 3 on your server (as in section 10). The `.ps1` scripts try
+`python`, `python3` and `py`.
+
+1. **Update and check that 7338 is free** (no output = free):
+
+   ```powershell
+   git pull
+   Get-NetTCPConnection -LocalPort 7338 -ErrorAction SilentlyContinue
+   ```
+
+2. **Build the manifests** (only needed once if the sheets were built before this change):
+
+   ```powershell
+   python tools/assetgen/assetgen.py manifest --dir build
+   ```
+
+3. **Try it locally first, plain HTTP on this machine only:**
+
+   ```powershell
+   python tools/resource_server/server.py --root build --host 127.0.0.1 --port 7338
+   ```
+
+   In a second PowerShell window:
+
+   ```powershell
+   Invoke-RestMethod http://127.0.0.1:7338/health
+   Invoke-RestMethod http://127.0.0.1:7338/manifest.json
+   Invoke-WebRequest http://127.0.0.1:7338/sprites/job0_m_hair1.png -OutFile $env:TEMP\job0_m_hair1.png
+   Get-FileHash $env:TEMP\job0_m_hair1.png -Algorithm SHA256
+   ```
+
+   The hash must match `sprites/job0_m_hair1`'s PNG `sha256` in `/sprites/manifest.json` (Windows prints it in
+   upper case). Stop the server with Ctrl+C.
+
+4. **Get a TLS certificate** (12.4), then create the config:
+
+   ```powershell
+   Copy-Item tools\resource_server\config.example.json tools\resource_server\config.json
+   notepad tools\resource_server\config.json
+   ```
+
+   Set `tls_cert` and `tls_key` to your PEM files. `config.json` is git-ignored. Keep the key outside the repo
+   (for example `C:\rops-tls\`).
+
+5. **Start, check, stop:**
+
+   ```powershell
+   .\tools\resource_server\start.ps1
+   Get-NetTCPConnection -LocalPort 7338 -State Listen
+   Invoke-RestMethod https://assets.example.com:7338/health
+   Get-Content logs\resource_server.log -Tail 20 -Wait
+   .\tools\resource_server\stop.ps1
+   ```
+
+   Replace `assets.example.com` with your certificate's name. `start.ps1 -Foreground` runs it in the window
+   instead. `stop.ps1` asks the server to stop through `logs\resource_server.stop`, waits up to 10 s, and only
+   then terminates it. The log rotates at 5 MB (5 old files kept).
+
+6. **Start at boot and restart after a crash** (elevated PowerShell), then start it now:
+
+   ```powershell
+   .\tools\resource_server\install_task.ps1
+   Start-ScheduledTask -TaskName "ROPS Resource Server"
+   Get-ScheduledTask -TaskName "ROPS Resource Server" | Get-ScheduledTaskInfo
+   ```
+
+   The task runs as SYSTEM at start-up and restarts the server up to 999 times, one minute apart. The SYSTEM
+   account must be able to read the repo and the certificate folder. Remove it with
+   `Unregister-ScheduledTask -TaskName "ROPS Resource Server" -Confirm:$false`. Use either the task or
+   `start.ps1`, not both at once (the second one fails because the port is taken).
+
+### 12.4 TLS certificate
+
+The app checks the certificate like a browser does, so it needs one from a public CA, issued for the name
+the app connects to. Certificates for a bare IP address are not widely available. The simplest path:
+
+1. Point a DNS name (for example `assets.example.com`) at the instance's Elastic IP.
+2. Get a free Let's Encrypt certificate with [win-acme](https://www.win-acme.com/), saved as PEM files.
+   HTTP validation needs inbound TCP 80 open for the few seconds it runs; DNS validation does not. Check
+   win-acme's docs for the exact options of your version. Its PEM store writes `<name>-chain.pem` (use it as
+   `tls_cert`) and `<name>-key.pem` (`tls_key`). Renewal runs as its own scheduled task; restart the resource
+   server afterwards so it loads the new files.
+3. In the app's `config/local_server.cfg`, set `[resources] host = "assets.example.com"` (12.6).
+
+For a short test without a certificate, run the server with `--allow-http`, restrict the security group to
+your own IP (12.5) and set `scheme = "http"` in the app. Never ship an APK that uses HTTP. Android 9 and
+newer may block plain HTTP from apps; whether Godot's export allows it has **not been verified**.
+
+### 12.5 Windows Firewall and the AWS security group
+
+Do these only once the server runs with TLS (or for a short HTTP test restricted to your IP). Neither has been
+changed by this commit.
+
+```powershell
+New-NetFirewallRule -DisplayName "ROPS Mobile Resource Server" -Direction Inbound -Protocol TCP -LocalPort 7338 -Action Allow
+```
+
+In the EC2 console: **Instances → your instance → Security → Security group → Edit inbound rules → Add rule**:
+
+| Type | Protocol | Port | Source |
+|---|---|---|---|
+| Custom TCP | TCP | 7338 | **My IP** while testing; `0.0.0.0/0` (and `::/0` for IPv6) only when players outside your network must download |
+
+Opening 7338 to everyone means anyone can download the generated sheets (Gravity's art, see section 10) and
+load the server. Only the files listed in 12.1 are reachable. Do not open any other port for this.
+
+### 12.6 App configuration
+
+In `config/local_server.cfg` (copied from `config/server_profile.example.cfg`, included in the APK):
+
+```ini
+[resources]
+host = ""            ; empty = the game server the player logs in to; set the certificate's DNS name for HTTPS
+port = 7338
+scheme = "https"     ; "http" only for a development server you control
+enabled = true
+max_cache_mb = 256   ; least recently used sheets that are not on screen are removed above this
+max_concurrent = 2
+timeout_s = 20
+verbose = false      ; true logs every download
+```
+
+Without `local_server.cfg` the app uses these defaults with the login host. The same file works in the editor,
+desktop builds and the APK.
+
+**In the app:** `Main` creates `ResourceClient` and `AssetCache`. Nothing is downloaded at start-up. When a
+screen needs a sheet:
+
+1. `SpriteSheet.find_player` / `find_mob` asks `AssetCache` for the exact sheet (and the Novice sheet with the
+   same hair).
+2. On the first request, `AssetCache` fetches `/sprites/manifest.json` (again after 15 minutes).
+3. A sheet that is on the phone with the manifest's version is used at once. Otherwise both files are
+   downloaded to `user://sprites/.tmp/`, checked (size, SHA-256, JSON layout, PNG decode, every frame inside
+   the image), and moved into `user://sprites/`. A failed or corrupt download leaves the old copy in place.
+4. `AssetCache.sprite_ready` makes the character screens and every `SpriteActor` showing that look switch to
+   the new sheet. Each listens only for the sheets of its current look, so a slow download for a hair style
+   the player already clicked past cannot replace the newer choice.
+
+At most 2 downloads run at once, each file is fetched once however many actors want it, failures are retried
+after 1, 3 and 8 s (not for 404), and a sheet that failed is tried again after a minute, never blocked for good.
+Downloads run on HTTPRequest threads, so walking and the game connection keep going. Character select
+prefetches the listed characters' sheets, and Create Character prefetches the hair styles next to the one shown.
+Sheets of a map's units are released from memory when you leave the map.
+
+**Offline:** sheets already in `user://sprites/` keep working when the resource server cannot be reached. They
+stay after the app restarts. They are removed only when the app is uninstalled or the cache limit is reached.
+
+### 12.7 Android
+
+- `INTERNET` permission: on in the Android preset (checked in `export_presets.cfg`). No storage permission is
+  needed: `user://` is the app's private storage.
+- HTTPS certificates are checked with Godot's built-in CA list. `trusted_cert` in `[resources]` can pin a
+  self-signed certificate for a private test server instead (add the `.pem` to the preset's
+  `include_filter`). Never put a private key in the project.
+- Not verified yet: downloads from an exported APK, plain HTTP on Android, the cache surviving a restart on a
+  phone. Add them to section 9 when they pass.
+
+### 12.8 Troubleshooting
+
+| What you see | Cause and fix |
+|---|---|
+| `refusing plain HTTP on a public address` | No certificate configured. Set `tls_cert`/`tls_key`, or bind to `127.0.0.1`, or pass `--allow-http` for a short test. |
+| `cannot listen on 0.0.0.0:7338` | Another process has the port: `Get-NetTCPConnection -LocalPort 7338`, then `stop.ps1` or stop that process. |
+| `TLS certificate or key could not be loaded` | Wrong paths in `config.json`, or the key does not match the certificate. |
+| `/health` works on the server but not from your PC | Windows Firewall rule or security group (12.5). Test from your PC: `Test-NetConnection assets.example.com -Port 7338`. |
+| Godot: `[ResourceClient] ... TLS handshake failed` | The certificate is self-signed or issued for another name than `[resources] host`. |
+| Godot: `[ResourceClient] ... connection refused or server unavailable` / `timed out` | Server not running or port blocked. The app keeps using sheets already on the phone. |
+| Godot: `[AssetCache] ...: invalid checksum` | The file changed after the manifest was written. Run `assetgen.py manifest --dir build`. |
+| `manifest: N incomplete pair(s) ... left out` | A sheet has only its PNG or only its JSON. Build it again with `sprite`/`mob`. |
+| A new sheet does not show up | Was the manifest refreshed (`/sprites/manifest.json` lists it)? The app re-reads the manifest every 15 minutes or after a restart. |
+| `/status` shows many `rejected` | More than `max_connections` clients at once. Raise it in `config.json` if the instance can handle it. |
+
+When reporting a problem, share the log lines. They contain file names, IPs and status codes, never file
+contents or keys.
+
+### 12.9 Not done yet
+
+- Maps, models and textures: the categories exist on the server, but there is no generator or client code for them.
+- Running the server as a real Windows service (the scheduled task covers start at boot and restarts).
+- Hair colours and equipment sprites (section 10.7).

@@ -98,6 +98,7 @@ func set_characters(chars: Array, max_slots: int = 9) -> void:
 		_selected_slot = 0
 
 	slot_count_label.text = "%d / %d Slots" % [_characters.size(), _max_slots]
+	_prefetch_characters()
 	_refresh_page()
 	_refresh_details()
 
@@ -111,6 +112,20 @@ func _build_preview() -> void:
 	_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_col.add_child(_preview)
 	right_col.move_child(_preview, 1) # under the "Character" header
+
+
+## Asks the resource server for the sheets this screen will show, so they are on the device
+## by the time a slot or a hair style is picked. Only these few sheets, never the whole set.
+func _prefetch_characters() -> void:
+	for slot in _chars_by_slot:
+		var ch: Dictionary = _chars_by_slot[slot]
+		SpriteSheet.request_download(SpriteSheet.player_stem(int(ch.get("job", 0)), _char_sex(ch), int(ch.get("head", 1))))
+
+
+func _prefetch_create_neighbours() -> void:
+	for h in [_create_hair_style - 1, _create_hair_style + 1]:
+		if h >= HAIR_STYLE_MIN and h <= HAIR_STYLE_MAX:
+			SpriteSheet.request_download(SpriteSheet.player_stem(0, _create_sex, h))
 
 
 func _char_sex(ch: Dictionary) -> int:
@@ -298,6 +313,7 @@ func _set_create_sex(sex: int) -> void:
 
 func _refresh_create_dialog() -> void:
 	_create_preview.set_look(0, _create_sex, _create_hair_style)
+	_prefetch_create_neighbours()
 	_create_style_label.text = "Style %d" % _create_hair_style
 	_create_color_label.text = "Color %d" % _create_hair_color
 	if _create_sex == 1:

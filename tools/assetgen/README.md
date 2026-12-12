@@ -4,9 +4,15 @@ Runs on the server that holds the kRO client (`data.ini`, the GRFs, `data/`) and
 into files the Godot client can download. Python 3.8+ standard library only: copy this
 folder to the server and run it, nothing to install.
 
-**Status: step 2 of 4.** Reads and extracts client files, and converts player and monster sprites
-(`.spr`/`.act` → PNG + JSON). The full guide is in the main README, sections 10.3 to 10.8. Still to come: walkability (`.gat`), maps (`.gnd`/`.rsw`/`.rsm` → `.glb`),
-then an HTTP manifest plus an `AssetCache` in the app.
+**Status: steps 1, 2 and 4 of 4.** Reads and extracts client files, converts player and monster sprites
+(`.spr`/`.act` → PNG + JSON), and writes the manifests that `tools/resource_server` serves to the app
+(`manifest.py`; the `manifest` command, and automatically after `sprite`/`mob` into `build/sprites`). The full
+guide is in the main README, sections 10.3 to 10.8 and 12. Still to come: walkability (`.gat`) and maps
+(`.gnd`/`.rsw`/`.rsm` → `.glb`).
+
+```bash
+python3 tools/assetgen/assetgen.py manifest --dir build
+```
 
 ## Running it on the EC2 server
 
