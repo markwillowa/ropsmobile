@@ -923,6 +923,65 @@ the app connects to. Certificates for a bare IP address are not widely available
    server afterwards so it loads the new files.
 3. In the app's `config/local_server.cfg`, set `[resources] host = "assets.example.com"` (12.6).
 
+#### Reusing the website's certificate (XAMPP / Apache)
+
+If the instance already serves `https://myragnarokonline.site` with XAMPP's Apache, the resource server can use
+the same certificate (issued by SSL.com, valid until 25 June 2027 when this was written). Apache keeps the chain
+in a separate file and Python wants the certificate followed by its chain in one file, so the two are combined.
+
+1. Find the files Apache uses (the lines without `#`):
+
+   ```powershell
+   Get-ChildItem C:\xampp\apache\conf -Recurse -Filter *.conf | Select-String -Pattern "SSLCertificate"
+   ```
+
+   On this server, `conf\extra\httpd-ssl.conf` points to `conf/ssl.crt/myragnarokonline_site.crt` (certificate),
+   `conf/ssl.key/myragnarokonline.site.key` (private key) and `conf/ssl.crt/myragnarokonline_site.ca-bundle`
+   (chain). The paths are relative to `C:\xampp\apache`.
+
+2. Check that the site serves a real certificate, not XAMPP's self-signed demo one (the issuer must be a CA, not
+   `localhost`):
+
+   ```powershell
+   "" | C:\xampp\apache\bin\openssl.exe s_client -connect myragnarokonline.site:443 -servername myragnarokonline.site 2>$null | C:\xampp\apache\bin\openssl.exe x509 -noout -subject -issuer -enddate
+   ```
+
+3. Combine the certificate and the chain, then check the result. The subject must be the domain, and the count
+   is 2 or more (it is 3 here):
+
+   ```powershell
+   New-Item -ItemType Directory -Force C:\rops-tls | Out-Null
+   Get-Content "C:\xampp\apache\conf\ssl.crt\myragnarokonline_site.crt", "C:\xampp\apache\conf\ssl.crt\myragnarokonline_site.ca-bundle" | Set-Content C:\rops-tls\fullchain.pem -Encoding ascii
+   C:\xampp\apache\bin\openssl.exe x509 -in C:\rops-tls\fullchain.pem -noout -subject
+   (Select-String -Path C:\rops-tls\fullchain.pem -Pattern "BEGIN CERTIFICATE").Count
+   ```
+
+4. In `tools\resource_server\config.json` (note the key's name has a dot where the certificate has an
+   underscore):
+
+   ```json
+   "tls_cert": "C:/rops-tls/fullchain.pem",
+   "tls_key": "C:/xampp/apache/conf/ssl.key/myragnarokonline.site.key",
+   "allow_http": false,
+   ```
+
+5. Open 7338 (12.5), start the server and check it, on the server and then from your own PC:
+
+   ```powershell
+   .\tools\resource_server\start.ps1
+   Invoke-RestMethod https://myragnarokonline.site:7338/health
+   ```
+
+   Expect `status: ok` and `tls: True`. Apache keeps ports 80 and 443; the resource server only uses 7338.
+
+6. In the app: `[resources] host = "myragnarokonline.site"` and `scheme = "https"` (12.6).
+
+**When the certificate is renewed** (before June 2027): put the new files in XAMPP as usual, run the
+`Get-Content ... | Set-Content` line from step 3 again, then restart the resource server (`stop.ps1`, then
+`start.ps1`). The resource server keeps using the old certificate until it restarts.
+
+The `.key` file is the private key: never copy it into the repo or the APK, and never paste its contents.
+
 For a short test without a certificate, restrict the security group to your own IP (12.5) and run the
 server on all addresses with `--allow-http`:
 
