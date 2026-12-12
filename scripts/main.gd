@@ -76,6 +76,7 @@ func _connect_signals() -> void:
 	game_hud.joystick_move_step.connect(func(dir: Vector2):
 		game_world.step_move_from_joystick(dir)
 	)
+	game_hud.world_tapped.connect(game_world.handle_screen_tap)
 	game_hud.camera_orbit_requested.connect(func(delta_deg: float):
 		game_world.orbit_camera(delta_deg)
 		game_hud.set_camera_yaw(game_world.get_camera_yaw_deg())

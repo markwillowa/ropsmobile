@@ -13,6 +13,8 @@ signal joystick_move_step(stick_dir: Vector2)
 signal camera_orbit_requested(delta_deg: float)
 signal camera_zoom_requested(delta_dist: float)
 signal camera_reset_requested()
+## Emitted for a tap on open ground, i.e. one no HUD control took (viewport coordinates).
+signal world_tapped(screen_pos: Vector2)
 
 const JOYSTICK_STEP_INTERVAL := 0.18
 
@@ -75,6 +77,7 @@ var _last_cell := Vector2i(156, 191)
 
 func _ready() -> void:
 	_hotbar_buttons = [skill_pad_0, skill_pad_1, skill_pad_2, skill_pad_3, skill_pad_4, skill_pad_5]
+	_add_world_tap_catcher()
 	_apply_theme()
 	_capture_edge_offsets()
 	_apply_safe_area()
@@ -260,6 +263,29 @@ func _on_hotbar_slot_pressed(slot_idx: int) -> void:
 	else:
 		# Empty slot opens Skills so the player can inspect & assign directly.
 		skills_pressed.emit()
+
+
+## A transparent full-screen control placed behind every other HUD child. Godot's GUI
+## only delivers a press to it when no button, panel or joystick sits on top, so it
+## replaces the old hover check in GameWorld (hover is stale after a touch, because a
+## tap emulates a mouse press without a mouse motion, which made taps get dropped).
+func _add_world_tap_catcher() -> void:
+	var catcher := Control.new()
+	catcher.name = "WorldTapCatcher"
+	catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(catcher)
+	move_child(catcher, 0)
+	catcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	catcher.gui_input.connect(_on_world_tap_input)
+
+
+func _on_world_tap_input(event: InputEvent) -> void:
+	# Touches arrive here as emulated mouse presses (input_devices/pointing/emulate_mouse_from_touch),
+	# so handling only the mouse press gives exactly one tap per touch or click.
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			world_tapped.emit(mb.global_position)
 
 
 func _on_joystick_dir(dir: Vector2) -> void:

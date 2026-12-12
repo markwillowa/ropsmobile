@@ -9,7 +9,6 @@ const GROUND_Y := 0.0
 
 var session: GameSession = null
 var ground_target_mode: bool = false
-var _last_touch_msec: int = 0
 
 @onready var camera_rig: CameraRig = $CameraRig
 @onready var player_actor: SpriteActor = $PlayerActor
@@ -70,38 +69,18 @@ func step_move_from_joystick(stick: Vector2) -> void:
 	var delta_cell := camera_rig.joystick_to_grid_step(stick, 3)
 	if delta_cell == Vector2i.ZERO:
 		return
-	var target := GridCoords.clamp_grid(session.confirmed_pos + delta_cell, 512, 512)
+	var w := session.map_x_size if session.map_x_size > 0 else 512
+	var h := session.map_y_size if session.map_y_size > 0 else 512
+	var target := GridCoords.clamp_grid(session.confirmed_pos + delta_cell, w, h)
 	_show_target_marker(target)
 	session.request_move(target)
 
 
-func _unhandled_input(event: InputEvent) -> void:
+## Called by the HUD for a tap on open ground (screen_pos in viewport coordinates).
+func handle_screen_tap(screen_pos: Vector2) -> void:
 	if session == null or session.state != GameSession.State.IN_GAME:
 		return
-	# Second line of defense: never interpret a tap over HUD controls as world movement.
-	if get_viewport().gui_get_hovered_control() != null:
-		return
-
-	var tap_pos := Vector2.ZERO
-	var is_tap := false
-	if event is InputEventScreenTouch:
-		var touch := event as InputEventScreenTouch
-		if touch.pressed and touch.index == 0:
-			tap_pos = touch.position
-			is_tap = true
-			_last_touch_msec = Time.get_ticks_msec()
-	elif event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-			# Avoid duplicate trigger when touch emulation synthesizes a mouse event right after ScreenTouch
-			if Time.get_ticks_msec() - _last_touch_msec > 80:
-				tap_pos = mb.position
-				is_tap = true
-
-	if not is_tap:
-		return
-
-	var hit_cell := _raycast_to_grid(tap_pos)
+	var hit_cell := _raycast_to_grid(screen_pos)
 	if hit_cell.x < 0 or hit_cell.y < 0:
 		return
 
