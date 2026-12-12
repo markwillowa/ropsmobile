@@ -897,6 +897,12 @@ Nothing below has been run on the instance yet. Check each step's output. The co
    instead. `stop.ps1` asks the server to stop through `logs\resource_server.stop`, waits up to 10 s, and only
    then terminates it. The log rotates at 5 MB (5 old files kept).
 
+   **Without PowerShell:** double-click `start_resource_server.bat` or `stop_resource_server.bat` in
+   `C:\ropsmobile`. They run the same two scripts (with the execution policy bypassed for that one run only),
+   say whether it worked, and wait for a key so the window stays open. `start_resource_server.bat -Foreground`
+   from a command prompt keeps the server in that window. Do not use them while the scheduled task (step 6)
+   is running the server.
+
 6. **Start at boot and restart after a crash** (elevated PowerShell), then start it now:
 
    ```powershell
