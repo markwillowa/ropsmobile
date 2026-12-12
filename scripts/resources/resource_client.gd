@@ -2,10 +2,16 @@ class_name ResourceClient
 extends Node
 ## Downloads files from the ROPS resource server (tools/resource_server, TCP 7338 by default).
 ##
-## Every request runs in an HTTPRequest with use_threads on, so the main thread and the game
-## server's packet loop never wait for it. At most max_concurrent downloads run at once, the
-## same file is never fetched twice at the same time (later callers share the first request),
-## failures are retried with backoff, and 404s are not retried.
+## Requests run in HTTPRequest nodes polled from the main loop (use_threads off): with threads on,
+## Godot's HTTP client is in blocking mode, and cancelling or timing out a request whose socket
+## stalled makes the main thread wait for that thread for ever (the app froze on "Checking cached
+## resources..."). Polled requests read DOWNLOAD_CHUNK bytes a frame and can always be cancelled.
+##
+## timeout_s is a stall timeout: a request that receives no new bytes for that long (including
+## while connecting) is cancelled and retried, however long the whole file takes. At most
+## max_concurrent downloads run at once, the same file is never fetched twice at the same time
+## (later callers share the first request), failures are retried with backoff, and 404s are not
+## retried.
 ##
 ## fetch(rel_path, dest_path, callback) calls callback.call(ok: bool, error: String, http_code: int)
 ## once, after the file is fully written to dest_path (or removed on failure).
@@ -16,7 +22,8 @@ signal download_finished(rel_path: String, ok: bool, error: String)
 
 const DEFAULT_PORT := 7338
 const RETRY_DELAYS_S: Array[float] = [1.0, 3.0, 8.0]
-const MAX_BODY_BYTES := 32 * 1024 * 1024
+const MAX_BODY_BYTES := 64 * 1024 * 1024
+const DOWNLOAD_CHUNK := 512 * 1024
 
 ## Resource server address. Empty host = disabled (callers fall back to what is on disk).
 var host: String = ""
@@ -33,6 +40,7 @@ var trusted_cert_path: String = ""
 var _queue: Array[Dictionary] = []
 var _jobs: Dictionary = {}       # key -> job Dictionary (queued or active)
 var _active: Dictionary = {}     # HTTPRequest -> job
+var _seen: Dictionary = {}       # HTTPRequest -> [bytes received, ticks_msec when that changed]
 var _idle: Array[HTTPRequest] = []
 var _tls: TLSOptions = null
 
@@ -102,7 +110,8 @@ func _take_request() -> HTTPRequest:
 	if not _idle.is_empty():
 		return _idle.pop_back()
 	var req := HTTPRequest.new()
-	req.use_threads = true
+	req.use_threads = false
+	req.download_chunk_size = DOWNLOAD_CHUNK
 	req.body_size_limit = MAX_BODY_BYTES
 	add_child(req)
 	req.request_completed.connect(_on_completed.bind(req))
@@ -111,11 +120,12 @@ func _take_request() -> HTTPRequest:
 
 func _start(job: Dictionary) -> void:
 	var req := _take_request()
-	req.timeout = timeout_s
+	req.timeout = 0.0 # the stall timeout in _process replaces Godot's whole-request timeout
 	req.download_file = str(job["dest"])
 	if _tls != null:
 		req.set_tls_options(_tls)
 	_active[req] = job
+	_seen[req] = [0, Time.get_ticks_msec()]
 	var url := "%s/%s" % [base_url(), str(job["rel"]).uri_encode().replace("%2F", "/")]
 	if verbose:
 		print("[ResourceClient] GET %s" % url)
@@ -123,6 +133,7 @@ func _start(job: Dictionary) -> void:
 	var err := req.request(url, PackedStringArray(["Accept-Encoding: identity"]))
 	if err != OK:
 		_active.erase(req)
+		_seen.erase(req)
 		_idle.append(req)
 		_retry_or_fail(job, "request error %d" % err, 0)
 
@@ -130,14 +141,28 @@ func _start(job: Dictionary) -> void:
 func _process(_delta: float) -> void:
 	if _active.is_empty():
 		return
+	var now := Time.get_ticks_msec()
+	var stalled: Array[HTTPRequest] = []
 	for req in _active:
 		var r := req as HTTPRequest
-		download_progress.emit(str(_active[req]["rel"]), r.get_downloaded_bytes(), r.get_body_size())
+		var got := r.get_downloaded_bytes()
+		var seen: Array = _seen.get(r, [0, now])
+		if got != int(seen[0]):
+			_seen[r] = [got, now]
+		elif now - int(seen[1]) > int(timeout_s * 1000.0):
+			stalled.append(r)
+		download_progress.emit(str(_active[req]["rel"]), got, r.get_body_size())
+	for r in stalled:
+		if _active.has(r):
+			print("[ResourceClient] %s: no data for %.0f s, cancelling" % [_active[r]["rel"], timeout_s])
+			r.cancel_request() # safe: polled requests never block
+			_on_completed(HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray(), r)
 
 
 func _on_completed(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray, req: HTTPRequest) -> void:
 	var job: Dictionary = _active.get(req, {})
 	_active.erase(req)
+	_seen.erase(req)
 	req.download_file = ""
 	_idle.append(req)
 	if job.is_empty():
@@ -201,7 +226,7 @@ static func _describe(result: int, code: int) -> String:
 		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:
 			return "TLS handshake failed (certificate not trusted or wrong host name)"
 		HTTPRequest.RESULT_TIMEOUT:
-			return "timed out"
+			return "no data from the server for a while (timed out)"
 		HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
 			return "file too large"
 		HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN, HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR:

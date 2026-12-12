@@ -416,7 +416,8 @@ On a physical Android phone, with the test server running:
 3. Tap the ground → the character walks only after the server confirms; tapping HUD buttons does not move it.
 4. Open **Skills** → tap a skill → **Assign to Hotbar** → cast it → the server's result (or its rejection,
    e.g. not enough SP) is shown.
-5. Switch away from the app and back → the session resumes, or a **Reconnect** prompt appears.
+5. Switch away from the app (Home, another app, screen off) and back, or close and reopen it → the login
+   screen shows "You left the app. Please log in again." (the session was closed on the server).
 6. With player sheets on the resource server (sections 10.4 and 12): your character is the real Novice sprite
    (it may show a stand-in for a moment on first launch while the sheet downloads) and turns to face the
    way it walks. Rotate the camera: it keeps facing the same way on the map. Character Select and Create
@@ -629,19 +630,58 @@ If a character has no sheet, the app falls back to the same job in the default h
 that hair, then any hair. If none exists, the screens show "No sprite sheet yet" and the world shows the plain
 stand-in figure.
 
-**Hair colours.** RO draws hair colours with palette files (`data\palette\머리\머리<hair>_<남|여>_<colour>.pal`).
-`--hair-colors` builds one sheet per colour with that palette, named `job<id>_<m|f>_hair<n>_c<colour>`
-(colour 0 is the sprite's own palette and keeps the plain name). The app picks the sheet from the character's
-hair colour (`headpalette` in the character list, `head_palette` for other players). Build the Novice colours so
-Create Character shows them (about 640 more sheets for 40 hair styles):
+#### Hair colours (step by step)
 
-```powershell
-python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites --job 0 --hair-colors 1-8 --skip-existing
-```
+RO draws hair colours with palette files, `data\palette\머리\머리<hair>_<남|여>_<colour>.pal`, one per hair
+style, sex and colour (1-8). The app can't recolour a sprite itself: every colour needs its own sheet on the
+resource server, named `job<id>_<m|f>_hair<n>_c<colour>` (colour 0 is the sprite's own palette and keeps the
+plain name `job<id>_<m|f>_hair<n>`). **If you only built the default sheets, every colour looks the same**,
+because the app falls back to the colour-0 sheet when a colour sheet is missing.
 
-A colour whose palette file is not in the client prints `FAILED hair <n> (<sex>) colour <c>: ... not found`; the
-others carry on. Other jobs can be built the same way (`--job 1-6 --hair-colors 1-8`), at about 8 times the
-sheets. Without a colour sheet the app shows that character in the default colour.
+1. On EC2, in PowerShell from `C:\ropsmobile`, check the palettes are in the client:
+
+   ```powershell
+   python3 tools/assetgen/assetgen.py list --client raw_assets --grep "palette\머리\머리1_" --limit 20
+   ```
+
+   You should see `머리1_남_1.pal` … `머리1_여_8.pal`. If nothing is listed, the client has no hair palettes
+   and colours can't be built.
+
+2. Build the Novice colours (Create Character uses them; about 640 sheets for 40 hair styles × 2 sexes × 8
+   colours). `--skip-existing` leaves sheets that are already built, so it is safe to run again:
+
+   ```powershell
+   python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites --job 0 --hair-colors 1-8 --skip-existing
+   ```
+
+   Each sheet prints `wrote job0_m_hair1_c3.png (...)`. The last line says how many were written and failed.
+   For a quick test first: `--sex m --hair 1-2 --hair-colors 1-3`.
+
+3. For other jobs (characters that changed job keep their colour), build the same way, about 8 times the
+   sheets of the default build:
+
+   ```powershell
+   python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites --job 1-6 --hair-colors 1-8 --skip-existing
+   ```
+
+4. The command refreshes `build/sprites/manifest.json` itself and the running resource server picks it up
+   within a few seconds; no restart. Check one sheet is served:
+
+   ```powershell
+   Invoke-WebRequest https://<your-domain>:7338/sprites/job0_m_hair1_c3.json -OutFile $env:TEMP\c3.json
+   ```
+
+5. In the app nothing needs rebuilding: sheets download the first time a screen needs them. In **Create
+   Character** step **Color** 1-8: the preview changes colour (it may show the default colour for a moment while
+   the sheet downloads). A created character's colour comes from the server (`headpalette`), so Character
+   Select and the game show the same colour; other players use their `head_palette`.
+
+| What you see | Cause and fix |
+|---|---|
+| Every colour looks the same | The `_c<colour>` sheets are not on the server. Run step 2, then check step 4. |
+| `FAILED hair <n> (<sex>) colour <c>: data\palette\... not found` | That palette is not in the client. The others still build; that colour shows the default. |
+| Right colour in Create Character, default colour in game | The character's job has no colour sheets (only Novice was built). Run step 3 for that job. |
+| Right colour after a while, wrong at first | Normal on first use: the default sheet shows until the colour sheet has downloaded. |
 
 ### 10.5 Monster sprites
 
@@ -1075,12 +1115,11 @@ In `config/local_server.cfg` (copied from `config/local_server.example.cfg`, inc
 host = ""            ; empty = the game server the player logs in to; set the certificate's DNS name for HTTPS
 port = 7338
 scheme = "https"     ; "http" only for a development server you control
-preload = "all"      ; download every missing or changed sheet before the login screen; "none" = on demand
 enabled = true
-max_cache_mb = 0     ; 0 = no limit (needed with preload = "all"); otherwise LRU sheets are removed above it
+max_cache_mb = 0     ; 0 = no limit; otherwise LRU sheets are removed above it
 max_map_cache_mb = 0 ; maps on the phone (section 13); 0 = no limit
 max_concurrent = 4
-timeout_s = 20
+timeout_s = 20       ; seconds with no new data before a download is cancelled and retried
 verbose = false      ; true logs every download
 ```
 
@@ -1090,20 +1129,17 @@ BAD_CERTIFICATE`), and the app logs a warning saying so. Set `host` to the certi
 the domain instead of the IP. The same file works in the editor,
 desktop builds and the APK.
 
-**Before the login screen** (`preload = "all"`, the default) the app shows **Downloading game data** with a
-progress bar, the percentage, MB and the number of files, and downloads every sheet in `/sprites/manifest.json`
-that is not on the phone yet or has changed. The first launch fetches everything: on 2026-12-12 that was 1,920
-sheets, about 506 MB, so it takes a while and uses mobile data; a Wi-Fi connection is better. Later launches only
-fetch what changed on the server (a few seconds when nothing did). If the server can't be reached or some files
-fail, the panel offers **Retry** or **Continue** (play with what is already on the phone); an interrupted
-download carries on where it stopped next time.
+**No download at start-up** (since 2026-12-12). The app opens straight on the login screen; sprite sheets
+download the first time a screen needs them (below). The old full download before login (`preload = "all"`,
+about 506 MB for 1,920 sheets) was removed; a `preload` line left in `local_server.cfg` is ignored with a log
+line. The plan is to ship the sprites inside the APK later, so the resource server only sends what changed.
 
-**Before Character Select and before entering a map** the same panel appears, with a percentage, only if a
+**Before Character Select and before entering a map** the loading screen appears, with a percentage, only if a
 sheet those screens need is still missing (for example a sheet added to the server since the app started).
 A small **Downloading sprites (N)...** badge at the top of the screen shows any download running in the
 background, such as a monster's sheet the first time it appears.
 
-**On demand** (`preload = "none"`, and for anything the full download missed), when a screen needs a sheet:
+**On demand**, when a screen needs a sheet:
 
 1. `SpriteSheet.find_player` / `find_mob` asks `AssetCache` for the exact sheet (and the Novice sheet with the
    same hair).
@@ -1117,13 +1153,29 @@ background, such as a monster's sheet the first time it appears.
 
 At most 4 downloads run at once, each file is fetched once however many actors want it, failures are retried
 after 1, 3 and 8 s (not for 404), and a sheet that failed is tried again after a minute, never blocked for good.
-Downloads run on HTTPRequest threads, so walking and the game connection keep going. Character select
+Downloads are HTTPRequests polled from the main loop (512 KB a frame), so walking and the game connection keep
+going. They do not use HTTPRequest threads: with threads Godot's HTTP client blocks, and cancelling a request
+whose connection stalled froze the whole app (seen as the map screen stuck on "Checking cached resources...").
+`timeout_s` is a stall timeout: a download that gets no new bytes for that long (also while connecting) is
+cancelled and retried, however long the whole file takes.
+
+The loading screen has no card: the title, progress bar, percentage and detail line are drawn on the backdrop,
+over a dark fade at the bottom. Character select
 prefetches the listed characters' sheets, and Create Character prefetches the hair styles next to the one shown.
 Sheets of a map's units are released from memory when you leave the map.
 
 **Offline:** sheets already in `user://sprites/` keep working when the resource server cannot be reached. They
 stay after the app restarts. They are removed only when the app is uninstalled, or when a `max_cache_mb` limit
 is set and reached.
+
+### 12.6.1 Leaving the app logs out (since 2026-12-12)
+
+When Android sends the app to the background (Home, switching apps, screen off) or the app is closed (Back,
+the window's close button), `GameSession.on_app_exit()` closes the server connection and forgets the account
+session, and the app goes back to the login screen with "You left the app. Please log in again." (or "The app
+was closed..."). A map that was loading is stopped. Pulling down the notification shade or a desktop window
+losing focus does not log out (only the OS "paused" event does). The password is never stored, so coming back
+always needs it; **Remember ID** still fills in the user name.
 
 ### 12.7 Android
 
@@ -1264,8 +1316,11 @@ exactly as before, so server coordinates land where they always did. RSW positio
 1. On a map change the loading screen shows **Preparing <map>**: `MapCache` reads `maps/manifest.json` and
    `models/manifest.json`, downloads the map's files and the shared models it needs (only those missing or
    changed), with a **byte** progress bar, MB, and Retry / Continue on failure. Each file is checked (size and
-   SHA-256) before it replaces the old copy. Files go to `user://maps/<map>/` and `user://models/`.
-2. `MapLoader` builds the world: the terrain GLB, each model GLB once (instances share meshes and materials),
+   SHA-256) before it replaces the old copy. Files go to `user://maps/<map>/` and `user://models/`. If nothing
+   moves for 120 s (`MAP_STALL_SEC` in `main.gd`) the wait ends with Retry / Continue, so the screen can no
+   longer wait for ever. The log shows `[MapCache] <map>: cache check/download took N ms`.
+2. `MapLoader` builds the world (the screen says **Building world...**, then **Loading models...**; the log
+   shows `[MapLoader] <map>: terrain loaded in N ms`): the terrain GLB, each model GLB once (instances share meshes and materials),
    objects placed 40 per frame, the map's light and ambient, and a water plane where the map has water cells.
 3. `MapData` (from `walk.bin`) gives walkable cells, the terrain height under any point, tap picking on the
    terrain, and the path a walk follows: 8 directions, no diagonal past a blocked corner (rAthena's rule).
@@ -1287,6 +1342,8 @@ the least recently used other maps are removed above it; shared models stay).
 | `GND version 2.x is not supported` / `RSW version ...` | A newer format than listed in 13.1. Send the `map-info` output. |
 | `UNSUPPORTED (RSM2 ...)` models | Newer kRO models; they are left out of the map until RSM2 is supported. |
 | App: "Could not load prontera: this map is not on the server yet" | Build it (13.2), check `https://<host>:7338/maps/manifest.json` lists it. |
+| App stuck on "Checking cached resources..." for minutes (before 2026-12-12) | The app froze while cancelling a stalled download (HTTPRequest threads). Fixed: downloads are polled and time out after `timeout_s` seconds without data; the map wait gives up after 120 s with Retry / Continue. If it still takes long, the log lines `cache check/download took` and `terrain loaded in` say which step. |
+| App: "no answer from the resource server for 120 s" | The resource server stopped answering. Check it runs (`start_resource_server.bat`) and `https://<host>:7338/maps/manifest.json` opens. |
 | App: "the server's map was built for another app version" | The app and the generator disagree on the map format version. Rebuild the map with the current `git pull`, or update the app. |
 | Textures mirrored / upside down, objects misplaced, lit from below | Not verifiable without the real client yet. Send a screenshot and the map name. |
 | Character floats or sinks | Send the map and cell. Heights come from the GAT; the ground mesh from the GND; they should agree. |

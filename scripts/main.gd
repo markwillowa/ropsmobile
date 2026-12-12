@@ -3,12 +3,13 @@ extends Node
 ## Root scene coordinator connecting GameSession, 3D GameWorld, and touch UI screens.
 
 const LOCAL_CONFIG_PATH := "res://config/local_server.cfg"
+## Seconds without any news from MapCache before the map wait gives up (Retry / Continue).
+const MAP_STALL_SEC := 120
 
 var session: GameSession
 var resource_client: ResourceClient
 var asset_cache: AssetCache
 var _resource_host_override := ""
-var _preload_mode := "all"
 var loading_overlay: LoadingOverlay
 var map_cache: MapCache
 var _map_generation := 0
@@ -70,36 +71,6 @@ func _ready() -> void:
 		login_screen.set_status("No config/local_server.cfg in this build: using built-in settings (README 3).", true)
 	elif not config_problem.is_empty():
 		login_screen.set_status("config/local_server.cfg: %s" % config_problem, true)
-	_boot_download()
-
-
-## Downloads every sprite sheet that is missing or out of date before the login screen
-## ([resources] preload = "all", the default). The first launch fetches everything; later
-## launches only what changed on the server. On failure the player can retry or carry on with
-## what is already on the device.
-func _boot_download() -> void:
-	if _preload_mode != "all" or not asset_cache.is_enabled():
-		return
-	login_screen.visible = false
-	var on_progress := func(done_bytes: int, total_bytes: int, done_files: int, total_files: int):
-		loading_overlay.show_progress("Downloading game data",
-			float(done_bytes) / float(maxi(total_bytes, 1)),
-			"%s / %s  -  %d / %d files" % [LoadingOverlay.format_mb(done_bytes), LoadingOverlay.format_mb(total_bytes), done_files, total_files])
-	asset_cache.preload_progress.connect(on_progress)
-	while true:
-		loading_overlay.show_progress("Downloading game data", -1.0, "Checking for updates...")
-		asset_cache.preload_all()
-		var result: Array = await asset_cache.preload_finished
-		var failed := int(result[0])
-		if failed == 0:
-			break
-		var detail := ("Could not reach the download server (%s)." % str(result[1])) if failed < 0 \
-			else ("%d file(s) could not be downloaded." % failed)
-		if not await loading_overlay.ask_retry("Download incomplete", detail + "\nRetry, or continue with what is already downloaded."):
-			break
-	asset_cache.preload_progress.disconnect(on_progress)
-	loading_overlay.close()
-	_show_only_screen("login")
 
 
 ## Resource server (sprite downloads): [resources] in config/local_server.cfg. The host
@@ -120,7 +91,8 @@ func _setup_resources(default_host: String) -> void:
 	asset_cache.name = "AssetCache"
 	asset_cache.client = resource_client
 	asset_cache.max_cache_bytes = maxi(int(res.get("max_cache_mb", 0)), 0) * 1024 * 1024
-	_preload_mode = str(res.get("preload", "all")).to_lower()
+	if res.has("preload"):
+		print("[ResourceClient] [resources] preload is no longer used: sprites download when a screen needs them")
 	asset_cache.verbose = bool(res.get("verbose", false))
 	add_child(asset_cache)
 	map_cache = MapCache.new()
@@ -212,6 +184,7 @@ func _connect_signals() -> void:
 	session.skills_updated.connect(_on_skills_updated)
 	session.skill_cast_result.connect(_on_skill_cast_result)
 	session.reconnect_prompted.connect(_on_reconnect_prompted)
+	session.logged_out_by_app_exit.connect(_on_logged_out_by_app_exit)
 
 
 func _on_login_requested(host: String, port: int, username: String, password: String) -> void:
@@ -239,6 +212,17 @@ func _on_back_to_login() -> void:
 	login_screen.set_busy(false)
 	login_screen.set_status("Ready to connect.", false)
 	_show_only_screen("login")
+
+
+## The app went to the background or was closed: back to the login screen, with the reason shown.
+func _on_logged_out_by_app_exit(reason: String) -> void:
+	_map_generation += 1 # stops a map load that was running
+	if map_cache != null:
+		map_cache.cancel()
+	loading_overlay.close()
+	game_hud.reconnect_overlay.visible = false
+	_on_back_to_login()
+	login_screen.set_status(reason, false)
 
 
 func _on_open_skills() -> void:
@@ -335,6 +319,10 @@ func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
 		if gen != _map_generation or session.state != GameSession.State.IN_GAME:
 			return
 		if got.is_empty():
+			loading_overlay.show_progress(title, 0.0, "Building world...")
+			await get_tree().process_frame # show the new stage before the terrain loads
+			if gen != _map_generation:
+				return
 			var on_build := func(fraction: float, stage: String):
 				loading_overlay.show_progress(title, fraction, stage)
 			game_world.map_loader.build_progress.connect(on_build)
@@ -356,13 +344,18 @@ func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
 
 
 ## Downloads a map with a byte progress bar. Returns "" when it is on the device, else the reason
-## (after the player chose Continue). Retry starts the download again.
+## (after the player chose Continue). Retry starts the download again. If MapCache reports nothing
+## for MAP_STALL_SEC the wait ends with an error, so the screen can never wait for ever.
 func _download_map(map_id: String, gen: int) -> String:
 	var title := "Preparing %s" % map_id
 	while true:
 		var result := [null]
+		var last_news := [Time.get_ticks_msec(), -1]
 		var on_progress := func(name: String, done: int, total: int, stage: String):
 			if name == map_id:
+				if done != int(last_news[1]):
+					last_news[0] = Time.get_ticks_msec()
+					last_news[1] = done
 				loading_overlay.show_progress(title, float(done) / float(total) if total > 0 else -1.0,
 					"%s  %s / %s" % [stage, LoadingOverlay.format_mb(done), LoadingOverlay.format_mb(total)] if total > 0 else stage)
 		var on_ready := func(name: String):
@@ -375,9 +368,16 @@ func _download_map(map_id: String, gen: int) -> String:
 		map_cache.map_ready.connect(on_ready)
 		map_cache.map_failed.connect(on_failed)
 		loading_overlay.show_progress(title, -1.0, "Checking cached resources...")
+		var started := Time.get_ticks_msec()
+		await get_tree().process_frame # draw "Checking cached resources..." before any work
 		map_cache.request_map(map_id)
 		while result[0] == null and gen == _map_generation:
+			if Time.get_ticks_msec() - int(last_news[0]) > MAP_STALL_SEC * 1000:
+				map_cache.cancel()
+				result[0] = "no answer from the resource server for %d s" % MAP_STALL_SEC
+				break
 			await get_tree().process_frame
+		print("[MapCache] %s: cache check/download took %d ms" % [map_id, Time.get_ticks_msec() - started])
 		map_cache.map_progress.disconnect(on_progress)
 		map_cache.map_ready.disconnect(on_ready)
 		map_cache.map_failed.disconnect(on_failed)

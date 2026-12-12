@@ -29,6 +29,9 @@ func build(name: String, dir: String, models_dir: String = "user://models") -> b
 	var started := Time.get_ticks_msec()
 	map_name = name
 	build_progress.emit(0.0, "Building world...")
+	await get_tree().process_frame
+	if gen != _generation:
+		return false
 	var md := MapData.load_file(dir + "/walk.bin", name)
 	if md == null:
 		return false
@@ -45,6 +48,8 @@ func build(name: String, dir: String, models_dir: String = "user://models") -> b
 	terrain.name = "Terrain"
 	_prepare_terrain(terrain)
 	add_child(terrain)
+	print("[MapLoader] %s: terrain loaded in %d ms" % [name, Time.get_ticks_msec() - started])
+	build_progress.emit(0.1, "Loading models...")
 	await get_tree().process_frame
 	if gen != _generation:
 		return false

@@ -1,8 +1,8 @@
 class_name LoadingOverlay
 extends Control
-## Full-screen loading panel: title, progress bar with percentage, a detail line, and Retry /
-## Continue buttons when something went wrong. Main uses it for the download before the login
-## screen and for the sheets each screen needs (load_stems).
+## Full-screen loading screen: the backdrop with the title, progress bar, percentage, a detail line
+## and Retry / Continue buttons drawn straight on it (no card). Main uses it for map loading and
+## for the sheets each screen needs (load_stems).
 
 signal choice_made(retry: bool)
 
@@ -32,50 +32,62 @@ func _ready() -> void:
 		tex.texture = load(BACKDROP)
 		tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		tex.modulate = Color(0.45, 0.45, 0.5)
+		tex.modulate = Color(0.75, 0.75, 0.8)
 		tex.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		add_child(tex)
 
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(560, 0)
-	RopsTheme.style_parchment_panel(panel)
-	center.add_child(panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 24)
-	panel.add_child(margin)
+	# No card: the title, bar and text sit on the backdrop itself, in the lower part of the screen,
+	# over a dark band that fades in from the bottom so light text stays readable.
+	var shade := TextureRect.new()
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0, 0, 0, 0.0))
+	grad.set_color(1, Color(0, 0, 0, 0.75))
+	var grad_tex := GradientTexture2D.new()
+	grad_tex.gradient = grad
+	grad_tex.fill_from = Vector2(0, 0)
+	grad_tex.fill_to = Vector2(0, 1)
+	shade.texture = grad_tex
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.anchor_top = 0.45
+	shade.offset_top = 0
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shade)
+
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
-	margin.add_child(box)
+	box.add_theme_constant_override("separation", 10)
+	box.alignment = BoxContainer.ALIGNMENT_END
+	box.anchor_left = 0.15
+	box.anchor_right = 0.85
+	box.anchor_top = 0.55
+	box.anchor_bottom = 1.0
+	box.offset_bottom = -48
+	add_child(box)
 
 	_title = Label.new()
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title.add_theme_font_override("font", RopsTheme.serif_font())
-	_title.add_theme_font_size_override("font_size", 22)
-	_title.add_theme_color_override("font_color", RopsTheme.COL_INK_DARK)
+	RopsTheme.style_title_label(_title, 28)
 	box.add_child(_title)
 
 	_bar = ProgressBar.new()
 	_bar.min_value = 0.0
 	_bar.max_value = 1.0
 	_bar.show_percentage = false
-	_bar.custom_minimum_size = Vector2(0, 22)
+	_bar.custom_minimum_size = Vector2(0, 18)
 	RopsTheme.style_progress_bar(_bar, RopsTheme.COL_PRIMARY_BTN)
 	box.add_child(_bar)
 
 	_percent = Label.new()
 	_percent.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_percent.add_theme_font_size_override("font_size", 20)
-	_percent.add_theme_color_override("font_color", RopsTheme.COL_INK_DARK)
+	RopsTheme.outline_label(_percent, RopsTheme.COL_GOLD_BRIGHT, 4)
 	box.add_child(_percent)
 
 	_detail = Label.new()
 	_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_detail.add_theme_color_override("font_color", RopsTheme.COL_INK_MUTED)
+	RopsTheme.outline_label(_detail, RopsTheme.COL_TEXT_LIGHT, 4)
 	box.add_child(_detail)
 
 	_buttons = HBoxContainer.new()
@@ -125,7 +137,10 @@ func ask_retry(title: String, detail: String) -> bool:
 
 func close() -> void:
 	visible = false
+	var asking := _buttons.visible
 	_buttons.visible = false
+	if asking:
+		choice_made.emit(false) # an ask_retry still waiting ends as Continue
 
 
 ## Makes sure these sheets are on the device before a screen opens. Returns at once when they all

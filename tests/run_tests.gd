@@ -595,6 +595,7 @@ func _test_session_refused_login_and_resume_drop() -> void:
 	# Background pause/resume drop triggers RECONNECT_REQUIRED
 	var mock2 := MockTransport.new()
 	var s2 := GameSession.new(prof, mock2)
+	s2.logout_on_app_exit = false
 	s2.state = GameSession.State.IN_GAME
 	var reconnects := []
 	s2.reconnect_prompted.connect(func(r): reconnects.append(r))
@@ -603,8 +604,23 @@ func _test_session_refused_login_and_resume_drop() -> void:
 	s2.on_app_resumed()
 	_assert_eq(s2.state, GameSession.State.RECONNECT_REQUIRED, "Resume with dropped socket transitions to RECONNECT_REQUIRED")
 	_assert_eq(reconnects.size(), 1, "Reconnect prompt emitted")
+
+	# Leaving or closing the app while logged in logs out (login screen next time)
+	var mock3 := MockTransport.new()
+	var s3 := GameSession.new(prof, mock3)
+	s3.state = GameSession.State.IN_GAME
+	s3.account_id = 2000001
+	var exits := []
+	s3.logged_out_by_app_exit.connect(func(r): exits.append(r))
+	s3.on_app_exit("left")
+	_assert_eq(s3.state, GameSession.State.DISCONNECTED, "Leaving the app disconnects the session")
+	_assert_eq(s3.account_id, 0, "Leaving the app forgets the account session")
+	_assert_eq(exits.size(), 1, "logged_out_by_app_exit emitted once")
+	s3.on_app_exit("again")
+	_assert_eq(exits.size(), 1, "No second logout when already on the login screen")
 	session.free()
 	s2.free()
+	s3.free()
 
 
 # --- Synthetic binary fixture builders ---
