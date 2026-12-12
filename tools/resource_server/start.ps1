@@ -31,9 +31,11 @@ if ($Foreground) {
 }
 $p = Start-Process -FilePath $python -ArgumentList $serverArgs -WorkingDirectory $repo -WindowStyle Hidden `
     -RedirectStandardOutput "logs\resource_server.out.log" -RedirectStandardError "logs\resource_server.err.log" -PassThru
+$null = $p.Handle  # keep the handle so ExitCode is available after the process ends
 Start-Sleep -Seconds 2
 if ($p.HasExited) {
     Get-Content "logs\resource_server.out.log", "logs\resource_server.err.log" -ErrorAction SilentlyContinue | Select-Object -Last 20
-    Write-Error "Resource server exited with code $($p.ExitCode)"
+    $p.WaitForExit()
+    Write-Error "Resource server did not start (exit code $($p.ExitCode)). The reason is in the lines above."
 }
 Write-Host "Resource server started (pid $($p.Id)) on port $port. Log: logs\resource_server.log"

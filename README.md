@@ -1014,8 +1014,10 @@ stay after the app restarts. They are removed only when the app is uninstalled o
 | What you see | Cause and fix |
 |---|---|
 | `refusing plain HTTP on a public address` | No certificate configured. Set `tls_cert`/`tls_key`, or bind to `127.0.0.1`, or pass `--allow-http` for a short test. |
-| `cannot listen on 0.0.0.0:7338` | Another process has the port: `Get-NetTCPConnection -LocalPort 7338`, then `stop.ps1` or stop that process. |
-| `TLS certificate or key could not be loaded` | Wrong paths in `config.json`, or the key does not match the certificate. |
+| `tls_cert file not found` / `tls_key file not found` | `config.json` still points at the example's `C:/rops-tls/...` files, or the certificate isn't there yet. Fix the paths (`Get-ChildItem C:\rops-tls`), or for a plain-HTTP test set `"tls_cert": ""`, `"tls_key": ""`, `"allow_http": true`. Older versions reported this as `cannot listen ... [Errno 2] No such file or directory (is another process using the port?)`; the port was never the problem. |
+| `cannot listen on 0.0.0.0:7338: the port is already in use` | Another process has the port: `Get-NetTCPConnection -LocalPort 7338`, then `stop.ps1` or stop that process. |
+| `TLS certificate or key could not be loaded` | The files exist but aren't PEM, or the key does not match the certificate. |
+| `start.ps1`: `Resource server did not start (exit code N)` | The reason is in the log lines printed just above it. |
 | `/health` works on the server but not from your PC | Windows Firewall rule or security group (12.5). Test from your PC: `Test-NetConnection assets.example.com -Port 7338`. |
 | Godot: `[ResourceClient] ... TLS handshake failed` | The certificate is self-signed or issued for another name than `[resources] host`. |
 | Godot: `[ResourceClient] ... connection refused or server unavailable` / `timed out` | Server not running or port blocked. The app keeps using sheets already on the phone. |

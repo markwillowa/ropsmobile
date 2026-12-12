@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import email.utils
+import errno
 import json
 import logging
 import logging.handlers
@@ -424,6 +425,10 @@ def validate(cfg: Config) -> Optional[str]:
         return f"port {cfg.port} is out of range"
     if bool(cfg.tls_cert) != bool(cfg.tls_key):
         return "--tls-cert and --tls-key go together"
+    for label, path in (("tls_cert", cfg.tls_cert), ("tls_key", cfg.tls_key)):
+        if path and not Path(path).is_file():
+            return (f"{label} file not found: {path} (get the certificate first, README 12.4, or for a "
+                    f"plain-HTTP test set tls_cert and tls_key to \"\" and allow_http to true)")
     if not cfg.tls_cert and not cfg.allow_http and not _is_loopback(cfg.host):
         return ("refusing plain HTTP on a public address: pass --tls-cert/--tls-key, "
                 "or --allow-http for a development test you control")
@@ -460,11 +465,20 @@ def main(argv=None) -> int:
         return 2
     try:
         httpd = serve(cfg)
-    except OSError as exc:
-        log.error("cannot listen on %s:%d: %s (is another process using the port?)", cfg.host, cfg.port, exc)
-        return 1
     except ssl.SSLError as exc:
-        log.error("TLS certificate or key could not be loaded: %s", exc)
+        log.error("TLS certificate or key could not be loaded (wrong format, or the key does not match "
+                  "the certificate): %s", exc)
+        return 1
+    except OSError as exc:
+        if exc.errno in (errno.EADDRINUSE, 10048) or getattr(exc, "winerror", None) == 10048:
+            log.error("cannot listen on %s:%d: the port is already in use (Get-NetTCPConnection -LocalPort %d)",
+                      cfg.host, cfg.port, cfg.port)
+        elif exc.errno in (errno.EACCES, 10013) or getattr(exc, "winerror", None) == 10013:
+            log.error("cannot listen on %s:%d: access denied (port reserved by Windows or blocked)", cfg.host, cfg.port)
+        elif exc.filename:
+            log.error("file not found or unreadable: %s (%s)", exc.filename, exc.strerror)
+        else:
+            log.error("cannot start on %s:%d: %s", cfg.host, cfg.port, exc)
         return 1
     scheme = "https" if httpd.tls else "http"
     log.info("Listening on %s://%s:%d", scheme, cfg.host, cfg.port)

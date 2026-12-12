@@ -222,6 +222,41 @@ class ConfigTests(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_missing_certificate_named_clearly(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            (tmp / "build").mkdir()
+            problem = server.validate(server.Config(host="0.0.0.0", root=str(tmp / "build"),
+                                                    tls_cert=str(tmp / "nope-chain.pem"), tls_key=str(tmp / "nope-key.pem")))
+            self.assertIn("tls_cert file not found", problem)
+            self.assertIn("nope-chain.pem", problem)
+            self.assertNotIn("port", problem)
+            (tmp / "chain.pem").write_text("x", encoding="ascii")
+            problem = server.validate(server.Config(host="0.0.0.0", root=str(tmp / "build"),
+                                                    tls_cert=str(tmp / "chain.pem"), tls_key=str(tmp / "nope-key.pem")))
+            self.assertIn("tls_key file not found", problem)
+            # empty strings (the HTTP test setup in config.json) mean no TLS
+            self.assertIsNone(server.validate(server.Config(host="0.0.0.0", root=str(tmp / "build"),
+                                                            tls_cert="", tls_key="", allow_http=True)))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_port_in_use_reported_as_port_problem(self):
+        tmp = Path(tempfile.mkdtemp())
+        blocker = socket.socket()
+        try:
+            (tmp / "build" / "sprites").mkdir(parents=True)
+            blocker.bind(("127.0.0.1", 0))
+            blocker.listen(1)
+            port = blocker.getsockname()[1]
+            with self.assertLogs("ResourceServer", level="ERROR") as logs:
+                code = server.main(["--root", str(tmp / "build"), "--host", "127.0.0.1", "--port", str(port)])
+            self.assertEqual(code, 1)
+            self.assertIn("already in use", "\n".join(logs.output))
+        finally:
+            blocker.close()
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_default_port_is_7338(self):
         self.assertEqual(server.load_config([]).port, 7338)
 
