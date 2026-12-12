@@ -11,10 +11,30 @@ extends RefCounted
 const MAX_PACKET_SIZE: int = 65535
 
 var _buf := PackedByteArray()
+## Last few packet IDs framed, oldest first. A framing error names them, because the
+## real culprit is usually the packet just before, whose length table entry is wrong.
+var _recent_ids: Array[int] = []
+const RECENT_ID_COUNT := 4
 
 
 func clear() -> void:
 	_buf.clear()
+	_recent_ids.clear()
+
+
+func _remember(packet_id: int) -> void:
+	_recent_ids.append(packet_id)
+	if _recent_ids.size() > RECENT_ID_COUNT:
+		_recent_ids.pop_front()
+
+
+func _after_recent() -> String:
+	if _recent_ids.is_empty():
+		return ""
+	var parts: PackedStringArray = []
+	for id in _recent_ids:
+		parts.append("0x%04X" % id)
+	return " after %s" % ", ".join(parts)
 
 
 func available_bytes() -> int:
@@ -49,7 +69,7 @@ func pop_next_packet(packet_lengths: Dictionary) -> Dictionary:
 		return {
 			"status": "error",
 			"packet_id": packet_id,
-			"error": "Unknown packet ID 0x%04X (cannot safely determine packet length)" % packet_id,
+			"error": "Unknown packet ID 0x%04X%s (cannot safely determine packet length)" % [packet_id, _after_recent()],
 		}
 
 	var expected_len: int = int(packet_lengths[packet_id])
@@ -61,12 +81,13 @@ func pop_next_packet(packet_lengths: Dictionary) -> Dictionary:
 			return {
 				"status": "error",
 				"packet_id": packet_id,
-				"error": "Invalid variable-length size %d for packet 0x%04X" % [var_len, packet_id],
+				"error": "Invalid variable-length size %d for packet 0x%04X%s" % [var_len, packet_id, _after_recent()],
 			}
 		if _buf.size() < var_len:
 			return {"status": "need_more"}
 		var payload := _buf.slice(0, var_len)
 		_buf = _buf.slice(var_len)
+		_remember(packet_id)
 		return {"status": "ok", "packet_id": packet_id, "payload": payload}
 
 	if expected_len < 2 or expected_len > MAX_PACKET_SIZE:
@@ -81,4 +102,5 @@ func pop_next_packet(packet_lengths: Dictionary) -> Dictionary:
 
 	var fixed_payload := _buf.slice(0, expected_len)
 	_buf = _buf.slice(expected_len)
+	_remember(packet_id)
 	return {"status": "ok", "packet_id": packet_id, "payload": fixed_payload}
