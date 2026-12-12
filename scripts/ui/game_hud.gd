@@ -87,8 +87,8 @@ func _ready() -> void:
 	disconnect_button.pressed.connect(func(): disconnect_pressed.emit())
 	orbit_left_btn.pressed.connect(func(): camera_orbit_requested.emit(-22.5))
 	orbit_right_btn.pressed.connect(func(): camera_orbit_requested.emit(22.5))
-	zoom_in_btn.pressed.connect(func(): camera_zoom_requested.emit(-2.5))
-	zoom_out_btn.pressed.connect(func(): camera_zoom_requested.emit(2.5))
+	zoom_in_btn.pressed.connect(func(): minimap_widget.zoom_in())
+	zoom_out_btn.pressed.connect(func(): minimap_widget.zoom_out())
 	primary_action_btn.pressed.connect(_on_primary_action_pressed)
 
 	joystick.direction_changed.connect(_on_joystick_dir)
@@ -191,6 +191,12 @@ func update_stats(stats: Dictionary) -> void:
 	sp_label.text = "SP %d / %d" % [sp, int(stats.get("max_sp", 0))]
 
 
+## Puts the current map's picture on the minimap ("" = none).
+func set_minimap_image(png_path: String) -> void:
+	if minimap_widget != null:
+		minimap_widget.set_map_image(png_path)
+
+
 func update_map_coords(map_name: String, pos: Vector2i) -> void:
 	_last_cell = pos
 	map_coord_label.text = "%s (%d, %d)" % [map_name, pos.x, pos.y]
@@ -273,15 +279,104 @@ func _add_world_tap_catcher() -> void:
 	move_child(catcher, 0)
 	catcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	catcher.gui_input.connect(_on_world_tap_input)
+	_tap_catcher = catcher
+
+
+## Hand gestures on open ground (not on a button or the joystick):
+## - one finger: a tap walks to that tile, sent when the finger lifts (so starting a pinch never
+##   walks); a finger that moved more than TAP_SLOP_PX or was held longer than TAP_MAX_MS is no tap;
+## - two fingers: pinch to zoom the camera, twist to rotate it, both at once.
+## Desktop: left click walks, the mouse wheel zooms, right-drag rotates.
+const TAP_SLOP_PX := 24.0
+const TAP_MAX_MS := 600
+const PINCH_ZOOM_PER_PX := 0.045
+var _tap_catcher: Control = null
+var _touches: Dictionary = {}      # touch index -> position (viewport coordinates)
+var _touch_start := {}             # touch index -> [position, ticks_msec]
+var _gesture_used := false
+var _pinch_dist := 0.0
+var _pinch_angle := 0.0
+var _right_dragging := false
 
 
 func _on_world_tap_input(event: InputEvent) -> void:
-	# Touches arrive here as emulated mouse presses (input_devices/pointing/emulate_mouse_from_touch),
-	# so handling only the mouse press gives exactly one tap per touch or click.
-	if event is InputEventMouseButton:
+	var origin := _tap_catcher.get_global_rect().position if _tap_catcher != null else Vector2.ZERO
+	if event is InputEventScreenTouch:
+		var t := event as InputEventScreenTouch
+		var pos := origin + t.position
+		if t.pressed:
+			_touches[t.index] = pos
+			_touch_start[t.index] = [pos, Time.get_ticks_msec()]
+			if _touches.size() >= 2:
+				_gesture_used = true
+				_start_pinch()
+		else:
+			var start = _touch_start.get(t.index)
+			_touches.erase(t.index)
+			_touch_start.erase(t.index)
+			if _touches.size() == 1:
+				_start_pinch() # one finger left: keep a later second finger working from here
+			if _touches.is_empty():
+				if not _gesture_used and start != null and pos.distance_to(start[0]) <= TAP_SLOP_PX \
+						and Time.get_ticks_msec() - int(start[1]) <= TAP_MAX_MS:
+					world_tapped.emit(start[0])
+				_gesture_used = false
+		accept_event()
+	elif event is InputEventScreenDrag:
+		var d := event as InputEventScreenDrag
+		if not _touches.has(d.index):
+			return
+		_touches[d.index] = origin + d.position
+		var start = _touch_start.get(d.index)
+		if start != null and _touches[d.index].distance_to(start[0]) > TAP_SLOP_PX:
+			_gesture_used = true
+		if _touches.size() >= 2:
+			_update_pinch()
+		accept_event()
+	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return # a touch, already handled above
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 			world_tapped.emit(mb.global_position)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			camera_zoom_requested.emit(-1.0)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			camera_zoom_requested.emit(1.0)
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			_right_dragging = mb.pressed
+	elif event is InputEventMouseMotion and _right_dragging:
+		var mm := event as InputEventMouseMotion
+		if mm.device != InputEvent.DEVICE_ID_EMULATION:
+			camera_orbit_requested.emit(-mm.relative.x * 0.4)
+
+
+func _two_touches() -> Array:
+	var keys := _touches.keys()
+	keys.sort()
+	return [_touches[keys[0]], _touches[keys[1]]]
+
+
+func _start_pinch() -> void:
+	if _touches.size() < 2:
+		return
+	var p := _two_touches()
+	_pinch_dist = (p[0] as Vector2).distance_to(p[1])
+	_pinch_angle = ((p[1] as Vector2) - (p[0] as Vector2)).angle()
+
+
+func _update_pinch() -> void:
+	var p := _two_touches()
+	var dist := (p[0] as Vector2).distance_to(p[1])
+	var angle := ((p[1] as Vector2) - (p[0] as Vector2)).angle()
+	var dz := (_pinch_dist - dist) * PINCH_ZOOM_PER_PX # fingers apart = closer
+	if absf(dz) > 0.001:
+		camera_zoom_requested.emit(dz)
+	var da := rad_to_deg(wrapf(angle - _pinch_angle, -PI, PI))
+	if absf(da) > 0.01:
+		camera_orbit_requested.emit(-da) # the map turns with the fingers
+	_pinch_dist = dist
+	_pinch_angle = angle
 
 
 func _on_joystick_dir(dir: Vector2) -> void:
@@ -312,7 +407,20 @@ func show_toast(message: String, is_error: bool = false) -> void:
 
 func show_reconnect_prompt(reason: String) -> void:
 	reconnect_reason_label.text = reason
+	reconnect_btn.visible = true
 	reconnect_overlay.visible = true
+
+
+## Automatic reconnect in progress: the panel shows the progress and only Log Out (to stop trying).
+func show_reconnecting(text: String) -> void:
+	reconnect_reason_label.text = text
+	reconnect_btn.visible = false
+	reconnect_overlay.visible = true
+
+
+func hide_reconnecting() -> void:
+	reconnect_overlay.visible = false
+	reconnect_btn.visible = true
 
 
 ## Landscape phones put the notch / camera cut-out on the left or right edge.

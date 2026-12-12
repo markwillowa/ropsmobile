@@ -50,6 +50,9 @@ signal friends_updated(friends: Array)
 signal ping_updated(ping_ms: int)
 signal session_error(message: String)
 signal reconnect_prompted(reason: String)
+## Auto-reconnect after a dropped connection: progress text for the HUD, then reconnected().
+signal reconnect_status(text: String)
+signal reconnected()
 ## Other units on the map (monsters, NPCs, other players). unit is the decoded entry dictionary
 ## from RAthenaPackets.decode_zc_unit_entry; "id" is the key the other unit signals use.
 signal unit_appeared(unit: Dictionary)
@@ -138,6 +141,19 @@ var _awaiting_resume_pong: bool = false
 var _resume_pong_elapsed: float = 0.0
 var _was_paused_in_game: bool = false
 
+## Auto-reconnect. A connection lost in game is not a logout: the session logs in again with the same
+## account, character server and character every RECONNECT_RETRY_SEC until it is back in game or the
+## player chooses Log Out (disconnect_session). The password is kept in memory for this only, never
+## written anywhere, and dropped on Log Out.
+const RECONNECT_RETRY_SEC := 5.0
+var auto_reconnect: bool = true
+var reconnecting: bool = false
+var reconnect_attempts: int = 0
+var _saved_password: String = ""
+var _reconnect_server_index: int = 0
+var _reconnect_slot: int = -1
+var _reconnect_timer: float = -1.0
+
 
 func _init(p_profile: ProtocolProfile = null, p_transport: ClientTransport = null) -> void:
 	profile = p_profile if p_profile != null else ProtocolProfile.create_rathena_20211103_pinned()
@@ -174,6 +190,11 @@ func _process(delta: float) -> void:
 func step(delta: float) -> void:
 	if transport != null:
 		transport.poll(delta)
+
+	if reconnecting and _reconnect_timer >= 0.0:
+		_reconnect_timer -= delta
+		if _reconnect_timer < 0.0:
+			_attempt_reconnect()
 
 	if state == State.IN_GAME:
 		_keepalive_elapsed += delta
@@ -235,6 +256,7 @@ func begin_login(host: String, port: int, username: String, password: String) ->
 	_login_port = port
 	_pending_username = username.strip_edges()
 	_pending_password = password
+	_saved_password = password
 	if _login_host.is_empty() or _login_port <= 0:
 		_set_error("Invalid login server host or port.")
 		return
@@ -253,6 +275,7 @@ func connect_to_char_server(server_index: int = 0) -> void:
 		_set_error("No character server available to connect.")
 		return
 	selected_char_server = char_servers[server_index]
+	_reconnect_server_index = server_index
 	var char_host := str(selected_char_server.get("ip", _login_host))
 	var char_port := int(selected_char_server.get("port", 6121))
 	if char_host == "0.0.0.0":
@@ -296,6 +319,7 @@ func select_character(slot_index: int) -> void:
 		return
 
 	selected_character = chosen
+	_reconnect_slot = slot_index
 	player_stats["name"] = str(chosen.get("name", ""))
 	player_stats["base_level"] = int(chosen.get("base_level", 1))
 	player_stats["job_level"] = int(chosen.get("job_level", 1))
@@ -412,6 +436,10 @@ func get_skill(skill_id: int) -> Dictionary:
 
 func disconnect_session(reason: String = "Disconnected") -> void:
 	_pending_password = ""
+	_saved_password = ""
+	_reconnect_slot = -1
+	reconnecting = false
+	_reconnect_timer = -1.0
 	if transport != null:
 		transport.close("")
 	buffer.clear()
@@ -548,6 +576,9 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		char_servers = res["servers"]
 		transport.close("")
 		_set_state(State.CHAR_SERVER_SELECT, "Login accepted. %d character server(s) available." % char_servers.size())
+		if reconnecting:
+			connect_to_char_server(clampi(_reconnect_server_index, 0, maxi(char_servers.size() - 1, 0)))
+			return
 		char_servers_received.emit(char_servers)
 		if auto_select_single_server and char_servers.size() == 1:
 			connect_to_char_server(0)
@@ -557,6 +588,10 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		var ref := RAthenaPackets.decode_ac_refuse_login(pkt)
 		var msg := str(ref.get("message", "Login refused."))
 		transport.close("")
+		if reconnecting:
+			_schedule_reconnect("Login refused: %s." % msg)
+			return
+		_saved_password = ""
 		_set_state(State.ERROR, msg)
 		login_failed.emit(msg)
 		return
@@ -574,6 +609,12 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 			return
 		characters = received
 		_set_state(State.CHAR_LIST_READY, "Received %d character(s)." % characters.size())
+		if reconnecting:
+			for ch in characters:
+				if int(ch.get("slot", -1)) == _reconnect_slot:
+					select_character(_reconnect_slot)
+					break
+			return # the character may be on a later page of the list
 		character_list_received.emit(characters)
 		return
 
@@ -636,6 +677,11 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 		units.clear()
 		_send_map_packet(RAthenaPackets.encode_cz_notify_actorinit(profile))
 		_set_state(State.IN_GAME, "Entered %s at (%d, %d)" % [current_map, confirmed_pos.x, confirmed_pos.y])
+		if reconnecting:
+			reconnecting = false
+			_reconnect_timer = -1.0
+			print("[GameSession] reconnected after %d attempt(s)" % reconnect_attempts)
+			reconnected.emit()
 		map_entered.emit(current_map, confirmed_pos)
 		player_stats_updated.emit(player_stats.duplicate())
 		return
@@ -1057,6 +1103,9 @@ func _set_state(new_state: int, text: String) -> void:
 
 
 func _set_error(msg: String) -> void:
+	if reconnecting:
+		_schedule_reconnect(msg)
+		return
 	_set_state(State.ERROR, msg)
 	session_error.emit(msg)
 
@@ -1064,5 +1113,36 @@ func _set_error(msg: String) -> void:
 func _enter_reconnect_required(reason: String) -> void:
 	if transport != null:
 		transport.close("")
+	if auto_reconnect and not _saved_password.is_empty() and _reconnect_slot >= 0 and not _login_host.is_empty():
+		reconnecting = true
+		reconnect_attempts = 0
+		print("[GameSession] connection lost (%s); reconnecting" % reason)
+		_set_state(State.RECONNECT_REQUIRED, reason)
+		reconnect_status.emit("Connection lost. Reconnecting...")
+		_reconnect_timer = 0.5
+		return
 	_set_state(State.RECONNECT_REQUIRED, reason)
 	reconnect_prompted.emit(reason)
+
+
+## Waits RECONNECT_RETRY_SEC, then logs in again (auto-reconnect).
+func _schedule_reconnect(reason: String) -> void:
+	if transport != null:
+		transport.close("")
+	buffer.clear()
+	print("[GameSession] reconnect attempt %d failed (%s); retrying in %.0f s" % [reconnect_attempts, reason, RECONNECT_RETRY_SEC])
+	_set_state(State.RECONNECT_REQUIRED, reason)
+	reconnect_status.emit("Reconnecting... (%s) Retrying in %d s." % [reason, int(RECONNECT_RETRY_SEC)])
+	_reconnect_timer = RECONNECT_RETRY_SEC
+
+
+func _attempt_reconnect() -> void:
+	if not reconnecting:
+		return
+	reconnect_attempts += 1
+	reconnect_status.emit("Reconnecting... (attempt %d)" % reconnect_attempts)
+	var slot := _reconnect_slot
+	var server_index := _reconnect_server_index
+	begin_login(_login_host, _login_port, _pending_username, _saved_password)
+	_reconnect_slot = slot
+	_reconnect_server_index = server_index

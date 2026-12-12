@@ -186,6 +186,13 @@ func _connect_signals() -> void:
 	session.skills_updated.connect(_on_skills_updated)
 	session.skill_cast_result.connect(_on_skill_cast_result)
 	session.reconnect_prompted.connect(_on_reconnect_prompted)
+	session.reconnect_status.connect(func(text: String):
+		skills_panel.visible = false
+		game_menu.visible = false
+		game_hud.show_reconnecting(text))
+	session.reconnected.connect(func():
+		game_hud.hide_reconnecting()
+		game_hud.show_toast("Reconnected."))
 
 
 func _on_login_requested(host: String, port: int, username: String, password: String) -> void:
@@ -303,6 +310,7 @@ func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
 		sex if sex >= 0 else session.sex, int(ch.get("head", 1)), maxi(int(ch.get("headpalette", 0)), 0)), title)
 	if gen != _map_generation or session.state != GameSession.State.IN_GAME:
 		return
+	game_hud.set_minimap_image("") # until the new map is ready
 	if map_cache != null and map_cache.client != null and resource_client.is_enabled():
 		var map_id := map_name.get_basename().to_lower()
 		while true:
@@ -323,6 +331,7 @@ func _on_map_entered(map_name: String, grid_pos: Vector2i) -> void:
 			if gen != _map_generation:
 				return
 			if shown:
+				game_hud.set_minimap_image(MapCache.map_dir(map_id) + "/minimap.png")
 				break
 			# The files on the phone could not be read: download them again.
 			map_cache.forget(map_id)

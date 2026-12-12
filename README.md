@@ -416,16 +416,20 @@ On a physical Android phone, with the test server running:
 3. Tap the ground → the character walks only after the server confirms; tapping HUD buttons does not move it.
 4. Open **Skills** → tap a skill → **Assign to Hotbar** → cast it → the server's result (or its rejection,
    e.g. not enough SP) is shown.
-5. Switch away from the app and back → the session resumes, or a **Reconnect** prompt appears. Force stop
+5. Switch away from the app and back → the session resumes (or reconnects by itself). Force stop
    the app and open it again → the login screen.
 6. With player sheets on the resource server (sections 10.4 and 12): your character is the real Novice sprite
    (it may show a stand-in for a moment on first launch while the sheet downloads) and turns to face the
    way it walks. Rotate the camera: it keeps facing the same way on the map. Character Select and Create
    Character show the same sprite.
-7. Push the joystick: the character walks one tile that way (relative to the camera), and keeps walking tile
+7. Pinch and twist two fingers on the ground: the camera zooms and turns; the character doesn't walk. The
+   minimap shows the map around you and + / − zoom it.
+8. Turn off Wi-Fi/data for a few seconds in game, then back on: "Reconnecting..." appears and you are back in
+   game without logging in.
+9. Push the joystick: the character walks one tile that way (relative to the camera), and keeps walking tile
    by tile while the stick is held. Releasing stops it after the current tile. Tapping the ground walks
    straight to that tile.
-8. Walk to a field with monsters (for example `prt_fild08`), with monster sheets installed (section 10.5):
+10. Walk to a field with monsters (for example `prt_fild08`), with monster sheets installed (section 10.5):
    monsters appear with their names, walk around, play attack/hurt when you fight, and play their death
    animation before disappearing. Without sheets they are red stand-in figures.
 
@@ -1172,7 +1176,17 @@ is set and reached.
 ### 12.6.1 Leaving the app and force stop
 
 Going to the background (Home, switching apps, screen off) keeps you logged in: on return the app checks the
-connection and shows **Reconnect** if the server dropped it. A **force stop** (Settings > Apps > Force stop, or
+connection.
+
+**A lost connection reconnects by itself** (since 2026-12-12). When the connection drops in game (network
+change, server restart, no answer after coming back from the background), the app does not log out. A panel
+shows "Connection lost. Reconnecting..." and the app logs in again with the same account, character server and
+character, then puts you back where the server has you. A failed attempt (server down, "already logged in"
+while rAthena still holds the old session) waits 5 s (`GameSession.RECONNECT_RETRY_SEC`) and tries again, with
+the attempt number on screen, until it works. **Log Out** on that panel stops it. To do this the password is
+kept in the app's memory while you play; it is never written to the phone and is dropped on Log Out (a force
+stop clears memory too). The log shows `[GameSession] connection lost ...`, `reconnect attempt N failed ...` and
+`reconnected after N attempt(s)`. A **force stop** (Settings > Apps > Force stop, or
 swiping the app away when Android kills it) ends the process: the server closes the session when the
 connection drops, and the next launch starts at the login screen. The password is never stored; **Remember
 username** fills in the user name.
@@ -1343,8 +1357,17 @@ the next tile. A blocked tile slides to the neighbouring direction; a diagonal n
 (rAthena's rule). Code: `GameWorld.step_move_from_joystick()`.
 
 **Camera.** By default it faces straight north with the player in the middle of the screen, looking down at
-50° in 3D perspective, as in the original client (it used to be turned 12°, which looked slanted). The
-rotate buttons (above the skill buttons) orbit it in 22.5° steps; **Camera** resets it to north.
+50° in 3D perspective, as in the original client (it used to be turned 12°, which looked slanted).
+**By hand:** pinch two fingers on open ground to zoom, twist them to rotate the map (both at once work). The
+rotate buttons (above the skill buttons) turn it in 22.5° steps; **Camera** resets it to north. A one-finger tap
+walks when the finger lifts (a finger that moved or stayed down over 0.6 s is not a tap), so starting a
+pinch never sends the character walking. On desktop: click walks, the mouse wheel zooms, right-drag rotates.
+Code: `GameHUD._on_world_tap_input()`.
+
+**Minimap.** It shows the map's own picture (`maps/<map>/minimap.png`: walkable tan, blocked dark, water blue,
+north up) centred on the character and zoomed in, with an arrow for the camera direction. **+ / −** on the
+minimap change how much of the map it shows (16 to 120 cells from the centre; 36 by default). A map that isn't
+downloaded shows the plain radar.
 
 **HUD layout** (1280×720 design size, wider screens stretch): status card top left; minimap with FPS/ping
 and map name top right, with Menu / Skills / Camera / Log Out in a column beside it; a larger joystick

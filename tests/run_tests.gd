@@ -44,6 +44,7 @@ func _init() -> void:
 	_test_session_20211103_pinned_flow()
 	_test_create_character()
 	_test_session_refused_login_and_resume_drop()
+	_test_auto_reconnect()
 	_test_generated_length_tables()
 	_test_unit_packets()
 	_test_sprite_sheet_validation()
@@ -606,6 +607,63 @@ func _test_session_refused_login_and_resume_drop() -> void:
 
 	session.free()
 	s2.free()
+
+
+func _test_auto_reconnect() -> void:
+	var prof := ProtocolProfile.create_rathena_20211103_pinned()
+	var mock := MockTransport.new()
+	var session := GameSession.new(prof, mock)
+	session.auto_select_single_server = false
+	session.begin_login("127.0.0.1", 6900, "fixture_user", "fixture_secret")
+	mock.push_server_bytes(_build_ac_accept_login_0ac4(2000002, 333, 444, 0, "127.0.0.1", 6121, "PinnedRO"))
+	session.connect_to_char_server(0)
+	var aid_echo := ByteWriter.new()
+	aid_echo.write_u32(2000002)
+	var combined := PackedByteArray()
+	combined.append_array(aid_echo.to_bytes())
+	combined.append_array(_build_hc_accept_enter_006b(prof, 150002, "PinnedNovice", 0, 12, 8, 250, 250, 90, 90, 3, "prontera.gat"))
+	mock.push_server_bytes(combined)
+	session.select_character(0)
+	mock.push_server_bytes(_build_hc_notify_zonesvr_0ac5(150002, "prontera.gat", "127.0.0.1", 5121))
+	mock.push_server_bytes(_build_zc_accept_enter_02eb(156, 191, 4))
+	_assert_eq(session.state, GameSession.State.IN_GAME, "Auto-reconnect test in game")
+
+	var prompts := []
+	var back := []
+	session.reconnect_prompted.connect(func(r): prompts.append(r))
+	session.reconnected.connect(func(): back.append(true))
+	mock.simulate_drop()
+	_assert(session.reconnecting, "A drop in game starts reconnecting instead of disconnecting")
+	_assert_eq(prompts.size(), 0, "No Reconnect prompt while reconnecting by itself")
+	session.step(0.6)
+	_assert_eq(session.state, GameSession.State.AUTHENTICATING_LOGIN, "Reconnect logs in again")
+	_assert_eq(mock.last_port, 6900, "Reconnect goes to the login server")
+
+	# Login server still refuses (the old session is not gone yet): wait and try again.
+	var ref := ByteWriter.new()
+	ref.write_u16(0x083E)
+	ref.write_u32(3)
+	ref.write_fixed_string("", 20)
+	mock.push_server_bytes(ref.to_bytes())
+	_assert(session.reconnecting, "A refused login during reconnect keeps retrying")
+	_assert_eq(session.state, GameSession.State.RECONNECT_REQUIRED, "Waiting before the next attempt")
+	session.step(GameSession.RECONNECT_RETRY_SEC + 0.1)
+	_assert_eq(session.state, GameSession.State.AUTHENTICATING_LOGIN, "Second reconnect attempt")
+
+	# This time the same account, server and character come back without any UI.
+	mock.push_server_bytes(_build_ac_accept_login_0ac4(2000002, 333, 444, 0, "127.0.0.1", 6121, "PinnedRO"))
+	mock.push_server_bytes(combined)
+	_assert_eq(session.state, GameSession.State.SELECTING_CHAR, "Reconnect picks the same character")
+	mock.push_server_bytes(_build_hc_notify_zonesvr_0ac5(150002, "prontera.gat", "127.0.0.1", 5121))
+	mock.push_server_bytes(_build_zc_accept_enter_02eb(156, 191, 4))
+	_assert_eq(session.state, GameSession.State.IN_GAME, "Back in game after reconnecting")
+	_assert(not session.reconnecting and back.size() == 1, "reconnected emitted once")
+
+	# Log Out stops it for good.
+	session.disconnect_session("bye")
+	mock.simulate_drop()
+	_assert(not session.reconnecting, "No reconnect after Log Out")
+	session.free()
 
 
 # --- Synthetic binary fixture builders ---
