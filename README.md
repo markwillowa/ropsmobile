@@ -1388,7 +1388,9 @@ downloaded shows the plain radar.
 - **Bottom left:** joystick (240 px) and, beside it, the chat box: the last 6 lines on a see-through panel and a
   round **Chat** button that opens a text field with **Send**.
 - **Bottom right:** a red attack button in the corner with a crossed-swords icon
-  (`assets/ui/icons/attack.svg`, rendered at run time, so no import step; the export preset includes it),
+  (`assets/ui/icons/attack.svg`: "Crossed swords" by Lorc, https://game-icons.net, licensed
+  [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); background removed, recoloured white with a dark
+  outline. It is rendered at run time, so no import step; the export preset includes it),
   **6 skill buttons** on two rings of three around it (radius 120 / 192 px: left, diagonal, straight up;
   inner ring first), a **switch** button (`1-6` / `7-12`) that flips the six buttons between skill slots 1-6
   and 7-12, **2 potion quick slots** left of the switch, and the camera-rotate buttons above. The buttons are made in

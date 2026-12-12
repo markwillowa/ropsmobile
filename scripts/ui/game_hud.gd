@@ -312,9 +312,12 @@ func _refresh_switch_label() -> void:
 		skill_switch_btn.text = "%d-%d" % [_skill_page * SKILLS_PER_PAGE + 1, (_skill_page + 1) * SKILLS_PER_PAGE]
 
 
-## Attack icon: crossed swords from assets/ui/icons/attack.svg. The SVG is rendered at run time
+## Attack icon: "Crossed swords" by Lorc (game-icons.net, CC BY 3.0), in assets/ui/icons/attack.svg. The SVG is rendered at run time
 ## (Image.load_svg_from_string), so it needs no import step and stays sharp at any button size.
 const ATTACK_ICON_PATH := "res://assets/ui/icons/attack.svg"
+## Width of the SVG's viewBox, and how much of the button's width the icon takes.
+const ATTACK_ICON_VIEWBOX := 560.0
+const ATTACK_ICON_FRACTION := 0.68
 
 
 func _add_sword_icon(btn: Button) -> void:
@@ -323,8 +326,8 @@ func _add_sword_icon(btn: Button) -> void:
 		btn.text = "ATK"
 		return
 	var img := Image.new()
-	var px := btn.custom_minimum_size.x * 0.62
-	if img.load_svg_from_string(f.get_as_text(), px / 64.0) != OK:
+	var px := btn.custom_minimum_size.x * ATTACK_ICON_FRACTION
+	if img.load_svg_from_string(f.get_as_text(), px / ATTACK_ICON_VIEWBOX) != OK:
 		btn.text = "ATK"
 		return
 	btn.icon = ImageTexture.create_from_image(img)
