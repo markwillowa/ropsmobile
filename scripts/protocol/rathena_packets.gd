@@ -178,11 +178,17 @@ static func decode_character_info(profile: ProtocolProfile, r: ByteReader, strid
 	# int16 bIsChangedCharName, then mapName[16]. Reading only one byte here
 	# shifted mapName by 2 bytes and left it empty.
 	var slot := r.read_u8()
-	var _hair_color := r.read_u8()
+	var hair_color := r.read_u8()
 	var rename_flag := r.read_u16()
 	var map_name := ""
 	if stride - (r.position() - start_pos) >= 16:
 		map_name = r.read_fixed_string(16)
+	# DelRevDate, robePalette, chr_slot_changeCnt, chr_name_changeCnt (4 x int32), then the
+	# character's own sex (PACKETVER >= 20141016). -1 when the packet is too short to hold it.
+	var char_sex := -1
+	if stride - (r.position() - start_pos) >= 17:
+		r.skip(16)
+		char_sex = r.read_u8()
 	var consumed := r.position() - start_pos
 	if consumed < stride:
 		r.skip(stride - consumed)
@@ -217,6 +223,8 @@ static func decode_character_info(profile: ProtocolProfile, r: ByteReader, strid
 		"name": char_name,
 		"stats": {"str": str_stat, "agi": agi_stat, "vit": vit_stat, "int": int_stat, "dex": dex_stat, "luk": luk_stat},
 		"slot": slot,
+		"hair_color": hair_color,
+		"sex": char_sex,
 		"rename_flag": rename_flag,
 		"map_name": map_name,
 	}
@@ -317,6 +325,7 @@ static func decode_zc_accept_enter(profile: ProtocolProfile, pkt: PackedByteArra
 	var start_time := r.read_u32()
 	var pos_bytes := r.read_bytes(3)
 	var pos := GridCoords.decode_pos_dir(pos_bytes, 0)
+	# xSize/ySize are the character's size (rAthena always sends 5, "ignored"), not the map size.
 	var x_size := r.read_u8()
 	var y_size := r.read_u8()
 	var font := 0

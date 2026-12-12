@@ -197,6 +197,7 @@ func _on_char_servers_received(servers: Array) -> void:
 
 func _on_character_list_received(characters: Array) -> void:
 	login_screen.hide_server_select()
+	char_select_screen.account_sex = session.sex
 	char_select_screen.set_characters(characters)
 	_show_only_screen("char_select")
 

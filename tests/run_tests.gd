@@ -18,7 +18,17 @@ func _init() -> void:
 	_test_session_refused_login_and_resume_drop()
 	_test_generated_length_tables()
 	_test_unit_packets()
+	# Scene tests need the tree running (nodes added in _init get no _ready), so they run
+	# on the first frame and then print the summary.
+	process_frame.connect(_run_scene_tests, CONNECT_ONE_SHOT)
 
+
+func _run_scene_tests() -> void:
+	await _test_joystick_moves_player()
+	_finish()
+
+
+func _finish() -> void:
 	print("----------------------------------------")
 	print("Tests passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for f in _failures:
@@ -359,6 +369,8 @@ func _test_session_20211103_pinned_flow() -> void:
 	mock.push_server_bytes(combined)
 	_assert_eq(session.state, GameSession.State.CHAR_LIST_READY, "20211103 char list parsed")
 	_assert_eq(int(session.characters[0]["hp"]), 250, "20211103 64-bit HP parsed")
+	_assert_eq(int(session.characters[0]["sex"]), 1, "20211103 per-character sex parsed")
+	_assert_eq(int(session.characters[0]["hair_color"]), 5, "20211103 hair colour parsed")
 
 	session.select_character(0)
 	mock.push_server_bytes(_build_hc_notify_zonesvr_0ac5(150002, "prontera.gat", "127.0.0.1", 5121))
@@ -634,6 +646,10 @@ func _build_hc_accept_enter_006b(prof: ProtocolProfile, cid: int, cname: String,
 	c.write_u8(5) # hairColor (non-zero so a misaligned read is caught)
 	c.write_u16(1) # bIsChangedCharName (rAthena sends 1 when no rename is pending)
 	c.write_fixed_string(map_name, 16)
+	if prof.char_info_stride - c.size() >= 17:
+		for _i in range(4):
+			c.write_u32(0) # DelRevDate, robePalette, slot/name change counts
+		c.write_u8(1) # sex: male
 	var rem := prof.char_info_stride - c.size()
 	if rem > 0:
 		var tail := PackedByteArray()
@@ -981,3 +997,41 @@ func _test_unit_packets() -> void:
 		_assert_eq(events[2], ["acted", 2000002, 17], "Player hit the monster")
 		_assert_eq(events[3], ["vanished", 501, 1], "Monster died")
 	_assert(not session.units.has(501), "Dead monster removed from session.units")
+
+
+## The joystick path end to end: a stick vector reaches GameWorld, which sends CZ_REQUEST_MOVE.
+func _test_joystick_moves_player() -> void:
+	var prof := ProtocolProfile.create_rathena_20211103_pinned()
+	var mock := MockTransport.new()
+	var session := GameSession.new(prof, mock)
+	session.auto_select_single_server = false
+	session.begin_login("127.0.0.1", 6900, "fixture_user", "fixture_secret")
+	mock.push_server_bytes(_build_ac_accept_login_0ac4(2000002, 333, 444, 0, "127.0.0.1", 6121, "PinnedRO"))
+	session.connect_to_char_server(0)
+	var aid_echo := ByteWriter.new()
+	aid_echo.write_u32(2000002)
+	var combined := PackedByteArray()
+	combined.append_array(aid_echo.to_bytes())
+	combined.append_array(_build_hc_accept_enter_006b(prof, 150002, "PinnedNovice", 0, 12, 8, 250, 250, 90, 90, 3, "prontera.gat"))
+	mock.push_server_bytes(combined)
+	session.select_character(0)
+	mock.push_server_bytes(_build_hc_notify_zonesvr_0ac5(150002, "prontera.gat", "127.0.0.1", 5121))
+
+	var world: GameWorld = load("res://scenes/world/game_world.tscn").instantiate()
+	root.add_child(world)
+	await process_frame
+	world.bind_session(session)
+	mock.push_server_bytes(_build_zc_accept_enter_02eb(156, 191, 4))
+	_assert_eq(session.state, GameSession.State.IN_GAME, "Joystick test session in game")
+
+	var before := mock.sent_packets.size()
+	world.step_move_from_joystick(Vector2(0.0, -0.8)) # stick pushed up
+	_assert_eq(mock.sent_packets.size(), before + 1, "Joystick step sends one packet")
+	if mock.sent_packets.size() == before + 1:
+		var pkt: PackedByteArray = mock.sent_packets[before]
+		_assert_eq(pkt[0] | (pkt[1] << 8), 0x035F, "Joystick step is CZ_REQUEST_MOVE")
+		var target := GridCoords.decode_pos_dir(pkt, 2)
+		_assert(int(target["y"]) > 191, "Stick up walks north (away from the default camera)")
+		_assert(absi(int(target["x"]) - 156) <= 3 and absi(int(target["y"]) - 191) <= 3,
+			"Joystick target stays next to the player (not clamped to ZC_ACCEPT_ENTER's 5x5 size)")
+	world.queue_free()

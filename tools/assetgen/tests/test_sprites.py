@@ -168,6 +168,8 @@ class SpriteCli(unittest.TestCase):
         for folder in ("남",):
             files[f"data\\sprite\\인간족\\몸통\\{folder}\\초보자_{folder}.spr"] = (b_spr, 0x01)
             files[f"data\\sprite\\인간족\\몸통\\{folder}\\초보자_{folder}.act"] = (b_act, 0x01)
+            files[f"data\\sprite\\인간족\\몸통\\{folder}\\검사_{folder}.spr"] = (b_spr, 0x01)
+            files[f"data\\sprite\\인간족\\몸통\\{folder}\\검사_{folder}.act"] = (b_act, 0x01)
             for hair, color in ((1, BLUE), (3, GREEN)):
                 h_spr, h_act = head_files(color)
                 files[f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}.spr"] = (h_spr, 0x01)
@@ -192,6 +194,22 @@ class SpriteCli(unittest.TestCase):
         self.assertEqual((meta["job"], meta["sex"], meta["hair"]), (0, "m", 3))
         w, h, _ = decode_png((self.tmp / "out" / "job0_m_hair3.png").read_bytes())
         self.assertEqual(w, meta["columns"] * meta["cell"][0])
+
+    def test_several_jobs_and_skip_existing(self):
+        r = self.run_tool("--sex", "m", "--job", "0,1", "--hair", "1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        names = sorted(p.name for p in (self.tmp / "out").iterdir())
+        self.assertEqual(names, ["job0_m_hair1.json", "job0_m_hair1.png", "job1_m_hair1.json", "job1_m_hair1.png"])
+        meta = json.loads((self.tmp / "out" / "job1_m_hair1.json").read_bytes().decode("utf-8"))
+        self.assertIn("검사_남", meta["source"]["body"])
+        r = self.run_tool("--sex", "m", "--job", "0,1", "--hair", "1,3", "--skip-existing")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("2 sheet(s)", r.stdout)  # only the two hair 3 sheets are new
+
+    def test_unknown_job_needs_body(self):
+        r = self.run_tool("--job", "9999")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--body", r.stderr)
 
     def test_missing_female_body_fails_clearly(self):
         r = self.run_tool("--sex", "f")

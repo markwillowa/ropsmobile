@@ -51,7 +51,8 @@ Run from the repo root. `--client` is the folder that holds `data.ini` (`raw_ass
 | `info --client raw_assets` | GRF order, missing GRFs, loose file count, each GRF's version, file count, encryption flags, common file types |
 | `list --client raw_assets [filters]` | size, source (`data/` or GRF name) and path of each matching file |
 | `extract --client raw_assets --out DIR filters` | writes matching files under `DIR/data/...`; needs at least one filter |
-| `sprite --client raw_assets --out DIR [--sex m,f] [--hair all\|1-5] [--job 0] [--body NAME]` | body + head sheets `job<j>_<m\|f>_hair<n>.png/.json` for `SpriteActor` (README section 10.3) |
+| `sprite --client raw_assets --out DIR [--job 0\|1-6\|all] [--sex m,f] [--hair all\|1-5] [--skip-existing] [--body NAME]` | body + head sheets `job<j>_<m\|f>_hair<n>.png/.json` for `SpriteActor` and the character screens (README section 10.4) |
+| `jobs` | lists the job ids `sprite` knows and their Korean body sprite names (full table in README section 10.4) |
 | `mob --client raw_assets --out DIR [--ids all\|1002,1007] [--mob-db PATH ...] [--sprite-names FILE] [--skip-existing]` | monster sheets `mob<id>.png/.json` from rAthena's `mob_db.yml` (README section 10.5) |
 | `header FILE.grf ...` | raw GRF header (version, file count), works for any version |
 

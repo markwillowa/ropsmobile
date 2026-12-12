@@ -37,8 +37,25 @@ from mobdb import read_mob_db, read_sprite_overrides  # noqa: E402
 from rosprite import MOB_GROUP_NAMES, Part, build_sheet  # noqa: E402
 from spr import SprError, parse_spr  # noqa: E402
 
-# Body sprite names per job id (data\sprite\인간족\몸통\<sex>\<name>_<sex>). Add more with --body.
-JOB_BODY_NAMES = {0: "초보자"}
+# Body sprite names per job id: data\\sprite\\인간족\\몸통\\<남|여>\\<name>_<남|여>.
+# From roBrowserLegacy src/DB/Jobs/JobNameTable.js (CP949 strings, decoded) and JobConst.js ids.
+# Baby jobs (4023-4044) use the normal job's sprite (the client draws babies smaller).
+# 4045 Super Novice baby has no entry there. --body overrides the name for one job.
+JOB_BODY_NAMES = {
+    0: "초보자", 1: "검사", 2: "마법사", 3: "궁수", 4: "성직자", 5: "상인", 6: "도둑",
+    7: "기사", 8: "프리스트", 9: "위저드", 10: "제철공", 11: "헌터", 12: "어세신",
+    13: "페코페코_기사", 14: "크루세이더", 15: "몽크", 16: "세이지", 17: "로그", 18: "연금술사",
+    19: "바드", 20: "무희", 21: "신페코크루세이더", 22: "결혼", 23: "슈퍼노비스", 24: "건너",
+    25: "닌자", 26: "산타",
+    4001: "초보자", 4002: "검사", 4003: "마법사", 4004: "궁수", 4005: "성직자", 4006: "상인",
+    4007: "도둑", 4008: "로드나이트", 4009: "하이프리", 4010: "하이위저드", 4011: "화이트스미스",
+    4012: "스나이퍼", 4013: "어쌔신크로스", 4014: "로드페코", 4015: "팔라딘", 4016: "챔피온",
+    4017: "프로페서", 4018: "스토커", 4019: "크리에이터", 4020: "클라운", 4021: "집시",
+    4022: "페코팔라딘",
+    4046: "태권소년", 4047: "권성", 4048: "권성융합", 4049: "소울링커",
+}
+for _baby, _base in zip(range(4023, 4045), range(0, 22)):
+    JOB_BODY_NAMES[_baby] = JOB_BODY_NAMES[_base]
 SEX_FOLDERS = {"m": "남", "f": "여"}
 
 
@@ -146,57 +163,77 @@ def _parse_hair(value: str):
 
 def cmd_sprite(args) -> int:
     """Body + head sprite sheets (PNG + JSON) that the app's SpriteActor loads."""
-    body_name = args.body or JOB_BODY_NAMES.get(args.job)
-    if body_name is None:
-        print(f"no body sprite name for job {args.job}; pass --body (e.g. --body 검사)", file=sys.stderr)
+    jobs = sorted(JOB_BODY_NAMES) if args.job == "all" else sorted(set(_parse_hair(args.job)))
+    if args.body and len(jobs) != 1:
+        print("--body names one job's sprite; use it with a single --job", file=sys.stderr)
         return 2
+    for job in jobs:
+        if not args.body and job not in JOB_BODY_NAMES:
+            print(f"no body sprite name for job {job}; pass --body (e.g. --job {job} --body 검사)", file=sys.stderr)
+            return 2
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     hair_ids = _parse_hair(args.hair)
+    sexes = [s.strip() for s in args.sex.split(",") if s.strip()]
+    for sex in sexes:
+        if sex not in SEX_FOLDERS:
+            print(f"--sex takes m and/or f, not {sex!r}", file=sys.stderr)
+            return 2
     written = failed = 0
     with _open(args) as fs:
-        for sex in [s.strip() for s in args.sex.split(",") if s.strip()]:
-            folder = SEX_FOLDERS.get(sex)
-            if folder is None:
-                print(f"--sex takes m and/or f, not {sex!r}", file=sys.stderr)
-                return 2
-            body_base = f"data\\sprite\\인간족\\몸통\\{folder}\\{body_name}_{folder}"
-            try:
-                body = _load_part(fs, body_base, True)
-            except KeyError as exc:
-                print(f"FAILED {sex}: {exc.args[0]} not found in the client", file=sys.stderr)
-                failed += 1
-                continue
-            except (SprError, ActError, GrfError) as exc:
-                print(f"FAILED {body_base}: {exc}", file=sys.stderr)
-                failed += 1
-                continue
-            ids = hair_ids if hair_ids is not None else [
+        heads = {}
+        for sex in sexes:
+            folder = SEX_FOLDERS[sex]
+            heads[sex] = hair_ids if hair_ids is not None else [
                 n for n in range(1, args.max_hair + 1)
                 if fs.resolve(f"data\\sprite\\인간족\\머리통\\{folder}\\{n}_{folder}.spr") is not None]
-            for hair in ids:
-                head_base = f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}"
+        for job in jobs:
+            body_name = args.body or JOB_BODY_NAMES[job]
+            for sex in sexes:
+                folder = SEX_FOLDERS[sex]
+                body_base = f"data\\sprite\\인간족\\몸통\\{folder}\\{body_name}_{folder}"
                 try:
-                    head = _load_part(fs, head_base, False)
-                    w, h, rgba, meta = build_sheet(body, head)
+                    body = _load_part(fs, body_base, True)
                 except KeyError as exc:
-                    print(f"FAILED hair {hair} ({sex}): {exc.args[0]} not found", file=sys.stderr)
+                    print(f"FAILED job {job} {sex}: {exc.args[0]} not found in the client", file=sys.stderr)
                     failed += 1
                     continue
-                except (SprError, ActError, GrfError, ValueError) as exc:
-                    print(f"FAILED {head_base}: {exc}", file=sys.stderr)
+                except (SprError, ActError, GrfError) as exc:
+                    print(f"FAILED {body_base}: {exc}", file=sys.stderr)
                     failed += 1
                     continue
-                meta.update({"job": args.job, "sex": sex, "hair": hair,
-                             "source": {"body": body_base, "head": head_base}})
-                stem = f"job{args.job}_{sex}_hair{hair}"
-                (out_dir / f"{stem}.png").write_bytes(encode_png(w, h, rgba))
-                (out_dir / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),
-                                                      encoding="utf-8")
-                print(f"wrote {stem}.png ({w}x{h}, {meta['frame_count']} frames, cell {meta['cell'][0]}x{meta['cell'][1]})")
-                written += 1
+                for hair in heads[sex]:
+                    stem = f"job{job}_{sex}_hair{hair}"
+                    if args.skip_existing and (out_dir / f"{stem}.json").exists() and (out_dir / f"{stem}.png").exists():
+                        continue
+                    head_base = f"data\\sprite\\인간족\\머리통\\{folder}\\{hair}_{folder}"
+                    try:
+                        head = _load_part(fs, head_base, False)
+                        w, h, rgba, meta = build_sheet(body, head)
+                    except KeyError as exc:
+                        print(f"FAILED hair {hair} ({sex}): {exc.args[0]} not found", file=sys.stderr)
+                        failed += 1
+                        continue
+                    except (SprError, ActError, GrfError, ValueError) as exc:
+                        print(f"FAILED {head_base}: {exc}", file=sys.stderr)
+                        failed += 1
+                        continue
+                    meta.update({"job": job, "sex": sex, "hair": hair,
+                                 "source": {"body": body_base, "head": head_base}})
+                    (out_dir / f"{stem}.png").write_bytes(encode_png(w, h, rgba))
+                    (out_dir / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),
+                                                          encoding="utf-8")
+                    print(f"wrote {stem}.png ({w}x{h}, {meta['frame_count']} frames, cell {meta['cell'][0]}x{meta['cell'][1]})")
+                    written += 1
     print(f"{written} sheet(s) in {out_dir}" + (f", {failed} failed" if failed else ""))
     return 1 if failed or not written else 0
+
+
+def cmd_jobs(args) -> int:
+    """Prints the job ids the sprite command knows, with their body sprite names."""
+    for job, name in sorted(JOB_BODY_NAMES.items()):
+        print(f"{job:>5}  {name}")
+    return 0
 
 
 def cmd_mob(args) -> int:
@@ -295,11 +332,13 @@ def main(argv=None) -> int:
     p.add_argument("--data-ini", default="data.ini")
     p.add_argument("--no-data-folder", action="store_true")
     p.add_argument("--out", required=True, help="output folder, e.g. assets/sprites")
-    p.add_argument("--job", type=int, default=0, help="job id (0 = Novice)")
+    p.add_argument("--job", default="0", help="job ids: 0 (Novice), 1,7,4008, 0-26 or all (see the jobs command)")
     p.add_argument("--body", help="Korean body sprite name, overrides the job table")
     p.add_argument("--sex", default="m,f", help="m, f or m,f")
     p.add_argument("--hair", default="all", help="hair ids: all, 1, 1-5 or 1,4,7")
     p.add_argument("--max-hair", type=int, default=40, help="highest hair id tried with --hair all")
+    p.add_argument("--skip-existing", action="store_true", help="leave sheets that are already in --out")
+    sub.add_parser("jobs", help="list job ids and their body sprite names")
     p = sub.add_parser("mob", help="monster sprite sheets for the app")
     p.add_argument("--client", required=True)
     p.add_argument("--data-ini", default="data.ini")
@@ -318,7 +357,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     try:
         return {"info": cmd_info, "list": cmd_list, "extract": cmd_extract,
-                "sprite": cmd_sprite, "mob": cmd_mob, "header": cmd_header}[args.cmd](args)
+                "sprite": cmd_sprite, "jobs": cmd_jobs, "mob": cmd_mob, "header": cmd_header}[args.cmd](args)
     except (ClientFsError, GrfError, SprError, ActError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

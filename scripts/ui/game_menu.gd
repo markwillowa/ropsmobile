@@ -470,7 +470,7 @@ func _build_map() -> void:
 	canvas.player_cell = pos
 	_content.add_child(canvas)
 	if _session.map_x_size <= 0:
-		_add_note("Map size not received yet; showing a 300 x 300 placeholder.")
+		_add_note("The server doesn't send the map size (it comes from the map files, not loaded yet); showing a 300 x 300 placeholder.")
 
 
 func _build_world() -> void:

@@ -7,8 +7,6 @@ extends Node3D
 ## (user://sprites/ first, then res://assets/sprites/), with 8 directions picked relative to the
 ## camera like roBrowser does. Without one it draws the procedural placeholder.
 
-const SPRITE_DIRS: Array[String] = ["user://sprites", "res://assets/sprites"]
-const MAX_HAIR_ID := 40
 
 enum AnimState {
 	IDLE,
@@ -32,10 +30,8 @@ var _shadow: MeshInstance3D
 var _cast_ring: MeshInstance3D
 var _name_label: Label3D
 
-# RO sheet state (empty _ro_meta = placeholder mode)
-var _ro_meta: Dictionary = {}
-var _ro_cell := Vector2i.ZERO
-var _ro_columns: int = 1
+# RO sheet (null = procedural placeholder)
+var _sheet: SpriteSheet = null
 var _heading := Vector2(0.0, 1.0)  # world XZ direction the character faces; +Z = toward the default camera
 var _walk_ms_per_cell: float = 150.0
 var _last_action := ""
@@ -101,45 +97,31 @@ func _build_visuals() -> void:
 	add_child(_name_label)
 
 
-## Loads the RO sprite for this look. Returns true when a sheet was found.
-## sex: 1 = male, 0 = female (rAthena). Falls back to the Novice sheet, then to any hair.
+## Loads the RO sprite for this look (SpriteSheet.find_player). Returns true when found.
+## sex: 1 = male, 0 = female (rAthena).
 func apply_look(job: int, sex: int, hair: int) -> bool:
-	var s := "m" if sex == 1 else "f"
-	var candidates: Array[String] = []
-	for j in ([job, 0] if job != 0 else [0]):
-		candidates.append("job%d_%s_hair%d" % [j, s, hair])
-		for h in range(1, MAX_HAIR_ID + 1):
-			candidates.append("job%d_%s_hair%d" % [j, s, h])
-	for stem in candidates:
-		for dir_path in SPRITE_DIRS:
-			if _try_load_sheet(dir_path, stem):
-				return true
-	return false
+	return _use_sheet(SpriteSheet.find_player(job, sex, hair))
 
 
-## Loads a monster sheet (mob<id>.png/.json from `assetgen.py mob`). Returns true when found.
+## Loads a monster sheet (mob<id> from `assetgen.py mob`). Returns true when found.
 func apply_mob_look(mob_id: int) -> bool:
-	for dir_path in SPRITE_DIRS:
-		if _try_load_sheet(dir_path, "mob%d" % mob_id):
-			return true
-	return false
+	return _use_sheet(SpriteSheet.find_mob(mob_id))
 
 
 ## Tints the procedural placeholder (used for units without a sheet).
 func set_placeholder_tint(tint: Color) -> void:
-	if _sprite != null and _ro_meta.is_empty():
+	if _sprite != null and _sheet == null:
 		_sprite.modulate = tint
 
 
 ## Plays a sheet action once (attack, hurt, dead, pickup...). hold keeps the last frame.
 ## Without a sheet only "dead" has an effect: the placeholder fades out.
 func play_action(action_name: String, hold: bool = false) -> void:
-	if _ro_meta.is_empty():
+	if _sheet == null:
 		if action_name == "dead" and _sprite != null:
 			_sprite.modulate.a = 0.35
 		return
-	var actions: Dictionary = _ro_meta.get("actions", {})
-	if not actions.has(action_name):
+	if not _sheet.has_action(action_name):
 		return
 	_action_name = action_name
 	_action_hold = hold
@@ -167,50 +149,25 @@ func face_toward(world_pos: Vector3) -> void:
 			_facing_left = d.x < 0.0
 
 
-func _try_load_sheet(dir_path: String, stem: String) -> bool:
-	if _sprite == null:
+func _use_sheet(sheet: SpriteSheet) -> bool:
+	if sheet == null or _sprite == null:
 		return false
-	var json_path := "%s/%s.json" % [dir_path, stem]
-	var png_path := "%s/%s.png" % [dir_path, stem]
-	if not FileAccess.file_exists(json_path):
-		return false
-	var meta = JSON.parse_string(FileAccess.get_file_as_string(json_path))
-	if typeof(meta) != TYPE_DICTIONARY or str(meta.get("format", "")) != "rops-sprite-1":
-		push_warning("SpriteActor: %s is not a rops-sprite-1 sheet" % json_path)
-		return false
-	var tex: Texture2D = null
-	if png_path.begins_with("res://"):
-		if ResourceLoader.exists(png_path):
-			tex = load(png_path) as Texture2D
-	elif FileAccess.file_exists(png_path):
-		var img := Image.load_from_file(png_path)
-		if img != null and not img.is_empty():
-			tex = ImageTexture.create_from_image(img)
-	if tex == null:
-		push_warning("SpriteActor: %s has no loadable %s" % [json_path, png_path])
-		return false
-
-	var cell: Array = meta.get("cell", [0, 0])
-	var origin: Array = meta.get("origin", [0, 0])
-	_ro_cell = Vector2i(int(cell[0]), int(cell[1]))
-	_ro_columns = maxi(int(meta.get("columns", 1)), 1)
-	_ro_meta = meta
+	_sheet = sheet
 	_last_action = ""
 	_last_dir = -1
-	var px_per_cell := float(meta.get("pixels_per_cell", 35.0))
-
-	_sprite.texture = tex
+	_sprite.texture = sheet.texture
 	_sprite.hframes = 1
 	_sprite.vframes = 1
 	_sprite.frame = 0
 	_sprite.flip_h = false
+	_sprite.modulate = Color.WHITE
 	_sprite.region_enabled = true
 	_sprite.centered = true
-	_sprite.pixel_size = GridCoords.CELL_SIZE / px_per_cell
+	_sprite.pixel_size = GridCoords.CELL_SIZE / sheet.pixels_per_cell
 	# Put the feet pixel (origin) on the node origin. Sprite3D offset is in pixels, +Y up.
-	_sprite.offset = Vector2(_ro_cell.x * 0.5 - float(origin[0]), float(origin[1]) - _ro_cell.y * 0.5)
+	_sprite.offset = Vector2(sheet.cell.x * 0.5 - sheet.origin.x, sheet.origin.y - sheet.cell.y * 0.5)
 	_sprite.position = Vector3.ZERO
-	_name_label.position = Vector3(0.0, float(origin[1]) * _sprite.pixel_size + 0.3, 0.0)
+	_name_label.position = Vector3(0.0, sheet.origin.y * _sprite.pixel_size + 0.3, 0.0)
 	_set_ro_frame(0)
 	return true
 
@@ -279,7 +236,7 @@ func _update_sprite_frame(delta: float) -> void:
 	if _sprite == null:
 		return
 	_anim_timer += delta
-	if not _ro_meta.is_empty():
+	if _sheet != null:
 		_update_ro_frame()
 		return
 	_sprite.flip_h = _facing_left
@@ -308,24 +265,19 @@ func _update_ro_frame() -> void:
 			action = "cast"
 		AnimState.ACTION:
 			action = _action_name
-	var actions: Dictionary = _ro_meta.get("actions", {})
-	if not actions.has(action):
+	if not _sheet.has_action(action):
 		action = "idle"
-	if not actions.has(action):
+	if not _sheet.has_action(action):
 		return
 	var dir := _screen_direction()
 	if action != _last_action:
 		_anim_timer = 0.0
 		_last_action = action
 	_last_dir = dir
-	var entry: Dictionary = actions[action]
-	var dirs: Array = entry.get("dirs", [])
-	if dir >= dirs.size():
-		return
-	var frames: Array = dirs[dir]
+	var frames := _sheet.frames(action, dir)
 	if frames.is_empty():
 		return
-	var delay_ms := maxf(float(entry.get("delay_ms", 150.0)), 10.0)
+	var delay_ms := _sheet.delay_ms(action)
 	if action == "walk":
 		# roBrowser: walk delay scales with move speed (150 ms per cell is the base)
 		delay_ms = maxf(delay_ms * _walk_ms_per_cell / 150.0, 10.0)
@@ -343,10 +295,7 @@ func _update_ro_frame() -> void:
 
 
 func _set_ro_frame(cell_index: int) -> void:
-	var col := cell_index % _ro_columns
-	@warning_ignore("integer_division")
-	var row := cell_index / _ro_columns
-	_sprite.region_rect = Rect2(col * _ro_cell.x, row * _ro_cell.y, _ro_cell.x, _ro_cell.y)
+	_sprite.region_rect = _sheet.cell_rect(cell_index)
 
 
 ## RO sprite direction relative to the camera: 0 = toward the viewer, 2 = screen left,

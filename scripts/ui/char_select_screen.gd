@@ -36,6 +36,11 @@ var _create_slot: int = -1
 var _create_sex: int = 1
 var _create_hair_style: int = HAIR_STYLE_MIN
 var _create_hair_color: int = HAIR_COLOR_MIN
+var _create_preview: SpritePreview
+
+## Sex used for characters whose list entry carries none (older packets). 1 = male.
+var account_sex: int = 1
+var _preview: SpritePreview
 
 @onready var window_panel: PanelContainer = $CenterContainer/WindowPanel
 @onready var slot_count_label: Label = $CenterContainer/WindowPanel/VBox/HeaderBar/Margin/HBox/SlotsCountLabel
@@ -70,6 +75,7 @@ func _ready() -> void:
 	prev_page_btn.pressed.connect(func(): _change_page(-1))
 	next_page_btn.pressed.connect(func(): _change_page(1))
 	_create_slot_buttons()
+	_build_preview()
 	_build_create_dialog()
 	_refresh_page()
 
@@ -94,6 +100,22 @@ func set_characters(chars: Array, max_slots: int = 9) -> void:
 	slot_count_label.text = "%d / %d Slots" % [_characters.size(), _max_slots]
 	_refresh_page()
 	_refresh_details()
+
+
+## The selected character's sprite, above the details (tap it to turn the character).
+func _build_preview() -> void:
+	var right_col: VBoxContainer = $CenterContainer/WindowPanel/VBox/BodyMargin/HBox/RightCol
+	_preview = SpritePreview.new()
+	_preview.name = "CharPreview"
+	_preview.custom_minimum_size = Vector2(0, 150)
+	_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.add_child(_preview)
+	right_col.move_child(_preview, 1) # under the "Character" header
+
+
+func _char_sex(ch: Dictionary) -> int:
+	var s := int(ch.get("sex", -1))
+	return s if s >= 0 else account_sex
 
 
 func _create_slot_buttons() -> void:
@@ -171,6 +193,7 @@ func _refresh_details() -> void:
 		val_int.text = "—"
 		val_dex.text = "—"
 		val_luk.text = "—"
+		_preview.clear_look()
 		if _selected_slot < 0:
 			hint_label.text = "Select a slot."
 			enter_button.text = "Enter World"
@@ -183,6 +206,7 @@ func _refresh_details() -> void:
 
 	var ch: Dictionary = _chars_by_slot[_selected_slot]
 	var stats: Dictionary = ch.get("stats", {})
+	_preview.set_look(int(ch.get("job", 0)), _char_sex(ch), int(ch.get("head", 1)))
 	val_name.text = str(ch.get("name", ""))
 	val_job.text = JobCatalog.job_name(int(ch.get("job", 0)))
 	val_level.text = "Base %d / Job %d" % [int(ch.get("base_level", 1)), int(ch.get("job_level", 1))]
@@ -273,6 +297,7 @@ func _set_create_sex(sex: int) -> void:
 
 
 func _refresh_create_dialog() -> void:
+	_create_preview.set_look(0, _create_sex, _create_hair_style)
 	_create_style_label.text = "Style %d" % _create_hair_style
 	_create_color_label.text = "Color %d" % _create_hair_color
 	if _create_sex == 1:
@@ -301,7 +326,7 @@ func _build_create_dialog() -> void:
 	_create_overlay.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(460, 0)
+	panel.custom_minimum_size = Vector2(680, 0)
 	RopsTheme.style_parchment_panel(panel)
 	center.add_child(panel)
 
@@ -310,9 +335,21 @@ func _build_create_dialog() -> void:
 		margin.add_theme_constant_override("margin_" + side, 22)
 	panel.add_child(margin)
 
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	margin.add_child(row)
+
+	# New Novice with the chosen sex and hair (hair colour palettes are not drawn yet).
+	_create_preview = SpritePreview.new()
+	_create_preview.name = "CreatePreview"
+	_create_preview.custom_minimum_size = Vector2(190, 260)
+	_create_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_child(_create_preview)
+
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 12)
-	margin.add_child(vbox)
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(vbox)
 
 	_create_title = Label.new()
 	_create_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

@@ -33,9 +33,10 @@ Built from scratch without forking `roBrowserLegacy`, embedding a WebView, or wr
 > `config/local_server.cfg` to match. If they differ from the table, the packet tables in
 > `scripts/protocol/protocol_profile.gd` must be checked again for that version.
 
-**What has been verified so far:** the source, scenes and synthetic-fixture tests exist. Headless test runs,
-APK export, a live server connection and the physical-device checklist (section 9) have **not** been
-confirmed yet. Update this line as each one passes.
+**What has been verified so far:** the headless test suite passes (268 tests, Godot 4.3 on macOS,
+2026-12-12), as do the asset pipeline's Python tests. APK export from this revision, a live server connection
+and the physical-device checklist (section 9) have **not** been confirmed yet. Update this line as each one
+passes.
 
 ---
 
@@ -266,7 +267,9 @@ with 1-byte fragments, combined bursts, invalid variable lengths and unknown IDs
 and decoders; the login → char → map → move → skill list/upgrade/cast/reject → pause/resume transitions;
 that unhandled server packets are skipped without dropping the session; and that every hand-registered
 server packet length matches the generated rAthena table; and unit packets (monsters and other players
-appearing, walking, being hit and dying, at the sizes rAthena's structs compile to).
+appearing, walking, being hit and dying, at the sizes rAthena's structs compile to); per-character sex in
+the character list; and, once the scene tree is running, the joystick path from a stick vector to
+`CZ_REQUEST_MOVE` next to the player.
 
 The asset pipeline has its own Python tests. One compiles rathena's decryption code to check the port
 against it. The others build small `.spr`/`.act` files by hand and check the decoders, the head-on-body
@@ -358,8 +361,11 @@ On a physical Android phone, with the test server running:
    e.g. not enough SP) is shown.
 5. Switch away from the app and back → the session resumes, or a **Reconnect** prompt appears.
 6. With player sheets installed (section 10.4): your character is the real Novice sprite and turns to face the
-   way it walks. Rotate the camera: it keeps facing the same way on the map.
-7. Walk to a field with monsters (for example `prt_fild08`), with monster sheets installed (section 10.5):
+   way it walks. Rotate the camera: it keeps facing the same way on the map. Character Select and Create
+   Character show the same sprite.
+7. Push the joystick: the character walks that way (relative to the camera), and keeps walking while the
+   stick is held. Releasing stops it after the current step.
+8. Walk to a field with monsters (for example `prt_fild08`), with monster sheets installed (section 10.5):
    monsters appear with their names, walk around, play attack/hurt when you fight, and play their death
    animation before disappearing. Without sheets they are red stand-in figures.
 
@@ -471,21 +477,94 @@ How the sheets are drawn follows roBrowserLegacy (`src/Loaders/Sprite.js`, `Acti
 All commands below run **on the Windows EC2 server, in PowerShell, from `C:\ropsmobile`**, after `git pull`.
 `build/` is git-ignored, so the sheets never reach the repo.
 
-### 10.4 Player sprites
+### 10.4 Player sprites (all jobs)
+
+One sheet per **job × sex × hair style**: `job<id>_<m|f>_hair<n>.png/.json`. The head is drawn on the body, so
+a character's job, sex and hair style must each have a sheet.
+
+**Start with the Novice** (every new character), both sexes, every hair style:
 
 ```powershell
 python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites
 ```
 
+**Then the jobs your players use.** Each `--job` accepts one id, a list or a range (ids in the table below):
+
+```powershell
+# 1st jobs
+python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites --job 1-6 --skip-existing
+# 2nd jobs (incl. Peco Knight 13, Peco Crusader 21)
+python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites --job 7-21,23-25 --skip-existing
+# transcendent jobs
+python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites --job 4001-4022 --skip-existing
+# everything in the table (slow: about 75 jobs x 2 sexes x every hair style)
+python3 tools/assetgen/assetgen.py sprite --client raw_assets --out build/sprites --job all --skip-existing
+```
+
 | Option | Default | What it does |
 |---|---|---|
+| `--job 0` | 0 (Novice) | `1`, `1,7,4008`, `7-21` or `all` |
 | `--sex m,f` | both | `m`, `f` or `m,f` |
-| `--hair all` | every head found (1 to `--max-hair`, default 40) | `1`, `1-5` or `1,4,7` |
-| `--job 0` | 0 (Novice) | job id used in the file name |
-| `--body NAME` | `초보자` for job 0 | Korean body sprite name for other jobs, e.g. `--job 1 --body 검사` |
+| `--hair all` | every head found (1 to `--max-hair`, default 40) | `1`, `1-5` or `1,4,7`. Fewer hair styles = far fewer sheets. |
+| `--skip-existing` | off | leaves sheets already in `--out`, so an interrupted run carries on |
+| `--body NAME` | from the table | Korean body sprite name for a job id not in the table (one `--job` only), e.g. `--job 4050 --body 이름` |
 
-Each sheet prints `wrote job0_m_hair1.png (...)`. The last line counts sheets and failures. A missing body or
-head prints `FAILED ... not found`.
+`python3 tools/assetgen/assetgen.py jobs` prints the table the tool uses. Each sheet prints
+`wrote job7_m_hair1.png (...)`. A job whose body file isn't in your client prints
+`FAILED job <id> <m|f>: ... not found in the client`, and the other jobs carry on.
+
+**Job sprite list.** These are the body files the tool reads from `data\sprite\인간족\몸통\<남|여>\<name>_<남|여>.spr`
+(and `.act`), with the same name for both sexes. The names come from roBrowserLegacy's
+`src/DB/Jobs/JobNameTable.js` (CP949 strings, decoded with Python), and the ids from `JobConst.js`.
+They haven't been checked against your kRO client yet. If one says `not found`, find the real file with
+`python3 tools/assetgen/assetgen.py list --client raw_assets --ext spr --grep "몸통\남"` and pass it with `--body`.
+
+| Id | Job | Sprite name | | Id | Job | Sprite name |
+|---|---|---|---|---|---|---|
+| 0 | Novice | 초보자 | | 4001 | High Novice | 초보자 |
+| 1 | Swordman | 검사 | | 4002 | High Swordman | 검사 |
+| 2 | Magician | 마법사 | | 4003 | High Magician | 마법사 |
+| 3 | Archer | 궁수 | | 4004 | High Archer | 궁수 |
+| 4 | Acolyte | 성직자 | | 4005 | High Acolyte | 성직자 |
+| 5 | Merchant | 상인 | | 4006 | High Merchant | 상인 |
+| 6 | Thief | 도둑 | | 4007 | High Thief | 도둑 |
+| 7 | Knight | 기사 | | 4008 | Lord Knight | 로드나이트 |
+| 8 | Priest | 프리스트 | | 4009 | High Priest | 하이프리 |
+| 9 | Wizard | 위저드 | | 4010 | High Wizard | 하이위저드 |
+| 10 | Blacksmith | 제철공 | | 4011 | Whitesmith | 화이트스미스 |
+| 11 | Hunter | 헌터 | | 4012 | Sniper | 스나이퍼 |
+| 12 | Assassin | 어세신 | | 4013 | Assassin Cross | 어쌔신크로스 |
+| 13 | Knight (Peco) | 페코페코_기사 | | 4014 | Lord Knight (Peco) | 로드페코 |
+| 14 | Crusader | 크루세이더 | | 4015 | Paladin | 팔라딘 |
+| 15 | Monk | 몽크 | | 4016 | Champion | 챔피온 |
+| 16 | Sage | 세이지 | | 4017 | Professor | 프로페서 |
+| 17 | Rogue | 로그 | | 4018 | Stalker | 스토커 |
+| 18 | Alchemist | 연금술사 | | 4019 | Creator | 크리에이터 |
+| 19 | Bard | 바드 | | 4020 | Clown | 클라운 |
+| 20 | Dancer | 무희 | | 4021 | Gypsy | 집시 |
+| 21 | Crusader (Peco) | 신페코크루세이더 | | 4022 | Paladin (Peco) | 페코팔라딘 |
+| 22 | Wedding | 결혼 | | 4046 | Taekwon | 태권소년 |
+| 23 | Super Novice | 슈퍼노비스 | | 4047 | Star Gladiator | 권성 |
+| 24 | Gunslinger | 건너 | | 4048 | Star Gladiator (union) | 권성융합 |
+| 25 | Ninja | 닌자 | | 4049 | Soul Linker | 소울링커 |
+| 26 | Xmas | 산타 | | | | |
+
+**Baby jobs:** 4023-4044 (Baby Novice … Baby Peco Crusader) reuse the matching normal job's sprite: 4023 = 0,
+4024 = 1, … 4044 = 21. They are drawn full size for now (the real client shrinks babies). 4045 (Baby Super
+Novice) has no entry in roBrowser's table, so pass `--job 4045 --body 슈퍼노비스` if you want it.
+
+**Rough sizes:** a sheet is a few seconds and roughly 100-400 KB (not measured on the real client yet). One job
+with 2 sexes and ~25 hair styles is ~50 sheets. Building all 75 jobs with every hair style means thousands of
+sheets and a large APK. Build the jobs you need, or limit `--hair`.
+
+**Where the app shows them:**
+- **In the world:** your character and other players.
+- **Character select:** the selected character stands above its details. Tap it to turn it around.
+- **Create Character:** a Novice with the chosen sex and hair style. It updates as you change them.
+
+If a character has no sheet, the app falls back to the Novice sheet with the same hair, then any hair. If none
+exists, the screens show "No sprite sheet yet" and the world shows the plain stand-in figure. Hair colours
+(palettes) aren't drawn yet: every hair colour shows the default.
 
 ### 10.5 Monster sprites
 
@@ -557,7 +636,7 @@ and they are never committed. They are only in your local APK until step 4 downl
 
 | Unit (server object type) | Sheet it looks for | If none is found |
 |---|---|---|
-| Your character | `job<job>_<sex>_hair<head>`, then the Novice sheet (`job0`) with that hair, then any hair | the plain stand-in figure |
+| Your character (and the character select / create previews) | `job<job>_<sex>_hair<head>`, then the Novice sheet (`job0`) with that hair, then any hair. Sex is the character's own (from the character list), or the account's on old packet versions. | the plain stand-in figure; "No sprite sheet yet" on the character screens |
 | Other players (`0`), NPCs with a player look (`1`) | same as your character | stand-in figure, light blue |
 | Monsters (`5`), pets (`7`), homunculi (`8`), mercenaries (`9`), elementals (`10`), NPCs with a monster look (`12`) | `mob<job id>` | stand-in figure, red, plus a `GameWorld: no sheet mob<id>` line in the log |
 | Other NPCs (`6`) | none yet (NPC sprite names come from the client's Lua tables) | stand-in figure, yellow |
@@ -591,9 +670,16 @@ All units are cleared when you change maps.
 | `MISSING <id> <AEGIS> (<name>)` after `mob` | No `.spr`/`.act` under that name. Add the real name with `--sprite-names` (section 10.5). |
 | `FAILED ...: not an SPR file` / `truncated ACT` | That file is damaged or a format version assetgen doesn't read. Send the line. It contains only the path. |
 | Monsters show as red stand-ins in the app | That `mob<id>` sheet is not in `assets/sprites/`. Check the Godot output for `GameWorld: no sheet mob<id>`, build that id, copy it and re-export. |
-| Your character is still the stand-in | No `job<job>_<m\|f>_hair<n>` and no `job0_*` sheet. Build them with `sprite`. |
+| Your character is still the stand-in | No `job<job>_<m\|f>_hair<n>` and no `job0_*` sheet in the APK. Build them with `sprite`, unzip them into `assets/sprites/`, open the project in Godot so it imports them, and export again. The Godot output prints `SpriteActor: no RO sprite sheet for job …, sex …, hair …` with the exact look it searched for. |
+| "No sprite sheet yet" on Character Select | Same as above: the sheets aren't in this APK. |
 | Sprites look blurry | Their PNGs were imported before `project.godot` turned off VRAM compression. In Godot, select `assets/sprites/*.png` and choose **Reimport**, or delete `.godot/imported` and reopen. |
 | Sprites face the wrong way | Tell me the unit, the camera angle and the direction it walked. The mapping is in `SpriteActor._screen_direction()`. |
+
+**Joystick did nothing while tapping the ground worked** (fixed): joystick targets were clamped to
+`map_x_size`/`map_y_size`, read from the map-enter packet. In rAthena those bytes are the character's size
+(always 5, marked "ignored"), not the map's, so every joystick step asked to walk to cell (4, 4) and the
+server ignored it. The server never sends the map size; it will come from the map files (step 3). Rebuild the
+APK to get the fix.
 
 When reporting a problem, share the command's output. It shows only file names, sizes and ids, never
 file contents.
@@ -620,7 +706,8 @@ file contents.
 - **`tools/assetgen/`**: server-side asset pipeline (Python, standard library). Reads the kRO client via `data.ini`, the GRFs and `data/`, and builds player and monster sprite sheets (section 10).
 - **`scripts/world/grid_coords.gd`**: the one place that converts RO cells `(gx, gy)` to Godot world `(wx, 0, wz)`.
 - **`scripts/session/`**: `GameSession` state machine and `SkillCatalog` metadata.
-- **`scripts/world/`, `scenes/world/`**: `GameWorld`, `CameraRig`, `SpriteActor`.
+- **`scripts/world/`, `scenes/world/`**: `GameWorld`, `CameraRig`, `SpriteActor`, `SpriteSheet` (finds,
+  loads and caches `job…`/`mob…` sheets; also used by `scripts/ui/sprite_preview.gd` on the character screens).
   Other units go through one path. `RAthenaPackets.decode_zc_unit_entry` / `decode_zc_notify_vanish` /
   `decode_zc_notify_act` decode the packets. `GameSession._dispatch_unit_packet` keeps `GameSession.units`
   and emits `unit_appeared` / `unit_moved` / `unit_stopped` / `unit_vanished` / `unit_acted`. `GameWorld` then

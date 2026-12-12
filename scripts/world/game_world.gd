@@ -93,8 +93,9 @@ func step_move_from_joystick(stick: Vector2) -> void:
 	var delta_cell := camera_rig.joystick_to_grid_step(stick, 3)
 	if delta_cell == Vector2i.ZERO:
 		return
-	var w := session.map_x_size if session.map_x_size > 0 else 512
-	var h := session.map_y_size if session.map_y_size > 0 else 512
+	# Map size is unknown until map files are loaded; 1024 is the protocol's limit.
+	var w := session.map_x_size if session.map_x_size > 0 else 1024
+	var h := session.map_y_size if session.map_y_size > 0 else 1024
 	var target := GridCoords.clamp_grid(session.confirmed_pos + delta_cell, w, h)
 	_show_target_marker(target)
 	session.request_move(target)
@@ -145,8 +146,11 @@ func _on_map_entered(_map_name: String, grid_pos: Vector2i) -> void:
 	if session != null:
 		var job := int(session.player_stats.get("job", 0))
 		var hair := int(session.selected_character.get("head", 1))
-		if not player_actor.apply_look(job, session.sex, hair):
-			print("SpriteActor: no RO sprite sheet for job %d, sex %d, hair %d; using the placeholder" % [job, session.sex, hair])
+		var sex := int(session.selected_character.get("sex", -1))
+		if sex < 0:
+			sex = session.sex # older packets carry no per-character sex; use the account's
+		if not player_actor.apply_look(job, sex, hair):
+			print("SpriteActor: no RO sprite sheet for job %d, sex %d, hair %d; using the placeholder" % [job, sex, hair])
 	player_actor.snap_to_cell(grid_pos)
 	camera_rig.set_target(player_actor, true)
 	if target_marker != null:

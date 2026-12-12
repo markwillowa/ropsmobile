@@ -88,6 +88,9 @@ var selected_character: Dictionary = {}
 var _pending_create_slot: int = -1
 var current_map: String = ""
 var confirmed_pos := Vector2i.ZERO
+## Map size in cells. The server never sends it (ZC_ACCEPT_ENTER's xSize/ySize are the
+## character's own size, always 5 in rAthena), so it stays 0 until map files are loaded
+## (README step 3). 0 means unknown.
 var map_x_size: int = 0
 var map_y_size: int = 0
 
@@ -615,8 +618,6 @@ func _dispatch_packet(opcode: int, pkt: PackedByteArray) -> void:
 			return
 		confirmed_pos = Vector2i(int(enter["x"]), int(enter["y"]))
 		units.clear()
-		map_x_size = int(enter["x_size"])
-		map_y_size = int(enter["y_size"])
 		_send_map_packet(RAthenaPackets.encode_cz_notify_actorinit(profile))
 		_set_state(State.IN_GAME, "Entered %s at (%d, %d)" % [current_map, confirmed_pos.x, confirmed_pos.y])
 		map_entered.emit(current_map, confirmed_pos)
