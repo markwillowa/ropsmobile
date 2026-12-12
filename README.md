@@ -1387,7 +1387,7 @@ downloaded shows the plain radar.
 - **Top right:** FPS/ping, minimap with + / −, map name.
 - **Bottom left:** joystick (240 px) and, beside it, the chat box: the last 6 lines on a see-through panel and a
   round **Chat** button that opens a text field with **Send**.
-- **Bottom right:** a red attack button in the corner with a crossed-swords icon
+- **Bottom right:** an attack button in the corner (navy glass, ice-blue rim and glow) with a crossed-swords icon
   (`assets/ui/icons/attack.svg`: "Crossed swords" by Lorc, https://game-icons.net, licensed
   [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); background removed, recoloured white with a dark
   outline. It is rendered at run time, so no import step; the export preset includes it),
@@ -1410,7 +1410,7 @@ not done yet.
 
 **Theme.** `scripts/ui/rops_theme.gd` draws every screen in a dark "glass" style: see-through navy panels
 with a thin silver-blue rim, round HUD buttons, blue action buttons (`#266BD1`), an ice-blue accent
-(`#61BDFF`) for hover, focus and selection, gold (`#FFD56B`) only for names and levels, a red attack
+(`#61BDFF`) for hover, focus and selection, gold (`#FFD56B`) only for names and levels, a blue-rimmed attack
 button, green HP and blue SP bars, and a sans-serif font (Roboto / Noto Sans on Android). The constant names
 are kept from the earlier wood-and-parchment theme (`COL_PARCHMENT` is now the window glass, `COL_INK_*`
 the text on it), so screens did not need new code.

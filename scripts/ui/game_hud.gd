@@ -669,7 +669,7 @@ func _apply_theme() -> void:
 
 	RopsTheme.style_circle_action_button(orbit_left_btn, RopsTheme.COL_HUD_BG)
 	RopsTheme.style_circle_action_button(orbit_right_btn, RopsTheme.COL_HUD_BG)
-	RopsTheme.style_circle_action_button(attack_btn, Color(RopsTheme.COL_DANGER, 0.88), Color(1.0, 0.75, 0.70, 0.9))
+	RopsTheme.style_circle_action_button(attack_btn, Color(RopsTheme.COL_HEADER_BG, 0.85), RopsTheme.COL_ACCENT)
 	attack_btn.add_theme_stylebox_override("normal", _attack_style())
 	for b in _hotbar_buttons:
 		RopsTheme.style_circle_action_button(b, RopsTheme.COL_HUD_BG, Color(RopsTheme.COL_GOLD_BORDER, 0.45))
@@ -686,9 +686,10 @@ func _apply_theme() -> void:
 	RopsTheme.style_secondary_button(logout_btn, 6)
 
 
-## Attack button: red glass with a bright double rim, the one control meant to stand out.
+## Attack button: navy glass with a thick ice-blue rim and a soft blue glow, the one control meant
+## to stand out (no red: it reads as an error colour).
 func _attack_style() -> StyleBoxFlat:
-	var sb := RopsTheme.make_circle_button_style(Color(RopsTheme.COL_DANGER, 0.88), Color(1.0, 0.80, 0.74, 0.95), 3)
-	sb.shadow_color = Color(RopsTheme.COL_DANGER, 0.45)
+	var sb := RopsTheme.make_circle_button_style(Color(RopsTheme.COL_HEADER_BG, 0.85), RopsTheme.COL_ACCENT, 3)
+	sb.shadow_color = Color(RopsTheme.COL_ACCENT, 0.40)
 	sb.shadow_size = 10
 	return sb
