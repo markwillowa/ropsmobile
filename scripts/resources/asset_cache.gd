@@ -211,7 +211,7 @@ func _download(stem: String, entry: Dictionary) -> void:
 	if png.is_empty() or meta_file.is_empty():
 		_fail(stem, "manifest entry has no PNG + JSON pair")
 		return
-	print("[AssetCache] Cache miss: %s" % stem)
+	print("[AssetCache] %s: %s" % ["Updating" if has_local(stem) else "Cache miss", stem])
 	_pending[stem] = true
 	var state := {"left": 2, "ok": true, "error": ""}
 	for f in [png, meta_file]:

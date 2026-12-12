@@ -34,15 +34,15 @@ Built from scratch without forking `roBrowserLegacy`, embedding a WebView, or wr
 > `config/local_server.cfg` to match. If they differ from the table, the packet tables in
 > `scripts/protocol/protocol_profile.gd` must be checked again for that version.
 
-**What has been verified so far:** the headless test suite passes (268 tests, Godot 4.3 on macOS,
+**What has been verified so far:** the headless test suite passes (300 tests, Godot 4.3 on macOS,
 2026-12-12), as do the asset pipeline's Python tests. APK export from this revision, a live server connection
 and the physical-device checklist (section 9) have **not** been confirmed yet. Update this line as each one
 passes.
 
 **Resource server (section 12), 2026-12-12:** its Python tests pass on macOS (Python 3.9), and it was
-smoke-tested over HTTPS with a self-signed certificate on the same Mac. The Godot side (`ResourceClient`,
-`AssetCache`, the sprite refresh) and its new GDScript tests were written without a Godot install and have
-**not been run yet**: run section 5 before relying on them. Nothing has been tested on EC2 or on a phone.
+smoke-tested over HTTPS with a self-signed certificate on the same Mac. The GDScript suite passes with the new
+`AssetCache` and sheet tests (300 tests, Godot 4.3 on macOS, with a fake resource client), and the main scene
+starts headless. Real downloads from the app to the server, EC2 and a phone have **not** been tested yet.
 
 ---
 
@@ -421,7 +421,7 @@ use. The built-in procedural placeholders work without any.
 | 1 | Read the client: GRF 0x200 (all encryption modes), `data.ini` order, `data/` override, CP949 names | Done, tested on synthetic files; **not yet run on the real kRO client** |
 | 2 | Sprites: `.spr` + `.act` → PNG sheet + JSON for players (body + head) and monsters, loaded by `SpriteActor`; the app shows, moves, animates and removes monsters and other players from the server's unit packets | Done, tested on synthetic files and compiled rAthena structs; **not yet run on the real kRO client, in Godot or against the live server** |
 | 3 | Maps: `.gat` → walkability grid, `.gnd` + `.rsw` + `.rsm` → `.glb` (1 unit = 1 cell, `GridCoords.CELL_SIZE`) | Planned |
-| 4 | Resource server on TCP 7338 with `manifest.json` + `ResourceClient`/`AssetCache` in the app, with placeholders as fallback (section 12) | Done, tested with Python tests and a local HTTPS run; **GDScript not run yet, not deployed to EC2, not tried on a phone** |
+| 4 | Resource server on TCP 7338 with `manifest.json` + `ResourceClient`/`AssetCache` in the app, with placeholders as fallback (section 12) | Done, tested with Python tests, a local HTTPS run and the GDScript suite (fake client); **not deployed to EC2, not tried on a phone** |
 
 ### 10.1 Where the kRO client lives
 
