@@ -42,7 +42,9 @@ passes.
 **Resource server (section 12), 2026-12-12:** its Python tests pass on macOS (Python 3.9), and it was
 smoke-tested over HTTPS with a self-signed certificate on the same Mac. The GDScript suite passes with the new
 `AssetCache` and sheet tests (300 tests, Godot 4.3 on macOS, with a fake resource client), and the main scene
-starts headless. Real downloads from the app to the server, EC2 and a phone have **not** been tested yet.
+starts headless. **On 2026-12-12 it ran on the EC2 instance** (HTTPS on 7338 with the site's SSL.com certificate,
+1,920 sheets) **and an Android phone downloaded and showed the Novice sprite on the character screens.** Not
+checked yet on the phone: other jobs, the in-game world, monsters, and the cache after an app restart.
 
 ---
 
@@ -436,7 +438,7 @@ use. The built-in procedural placeholders work without any.
 | 1 | Read the client: GRF 0x200 (all encryption modes), `data.ini` order, `data/` override, CP949 names | Done, tested on synthetic files; **not yet run on the real kRO client** |
 | 2 | Sprites: `.spr` + `.act` → PNG sheet + JSON for players (body + head) and monsters, loaded by `SpriteActor`; the app shows, moves, animates and removes monsters and other players from the server's unit packets | Done, tested on synthetic files and compiled rAthena structs; **not yet run on the real kRO client, in Godot or against the live server** |
 | 3 | Maps: `.gat` → walkability grid, `.gnd` + `.rsw` + `.rsm` → `.glb` (1 unit = 1 cell, `GridCoords.CELL_SIZE`) | Planned |
-| 4 | Resource server on TCP 7338 with `manifest.json` + `ResourceClient`/`AssetCache` in the app, with placeholders as fallback (section 12) | Done, tested with Python tests, a local HTTPS run and the GDScript suite (fake client); **not deployed to EC2, not tried on a phone** |
+| 4 | Resource server on TCP 7338 with `manifest.json` + `ResourceClient`/`AssetCache` in the app, with placeholders as fallback (section 12) | Done, tested with Python tests and the GDScript suite, and **working on EC2 with an Android phone** (character screens, 2026-12-12) |
 
 ### 10.1 Where the kRO client lives
 
@@ -1089,7 +1091,8 @@ stay after the app restarts. They are removed only when the app is uninstalled o
 - HTTPS certificates are checked with Godot's built-in CA list. `trusted_cert` in `[resources]` can pin a
   self-signed certificate for a private test server instead (add the `.pem` to the preset's
   `include_filter`). Never put a private key in the project.
-- Not verified yet: downloads from an exported APK, plain HTTP on Android, the cache surviving a restart on a
+- Verified 2026-12-12: an APK exported on EC2 downloads sheets over HTTPS and shows them on the character
+  screens. Not verified yet: plain HTTP on Android, the cache surviving a restart on a
   phone. Add them to section 9 when they pass.
 
 ### 12.8 Troubleshooting
