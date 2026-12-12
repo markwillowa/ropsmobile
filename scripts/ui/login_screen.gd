@@ -194,7 +194,9 @@ func _load_prefs() -> void:
 		return
 	var saved_host := str(cfg.get_value("endpoint", "host", ""))
 	var saved_port := int(cfg.get_value("endpoint", "port", 0))
-	if not saved_host.is_empty():
+	# Older builds saved 127.0.0.1, which on a phone is the phone itself and can never
+	# reach the server. Ignore a saved loopback host so the built-in default applies.
+	if not saved_host.is_empty() and not _is_loopback(saved_host):
 		_host = saved_host
 	if saved_port > 0:
 		_port = saved_port
@@ -230,3 +232,8 @@ func _apply_theme() -> void:
 	RopsTheme.style_parchment_panel(server_panel)
 	RopsTheme.style_primary_button(server_ok_btn, 5)
 	RopsTheme.style_secondary_button(server_cancel_btn, 5)
+
+
+static func _is_loopback(h: String) -> bool:
+	var host := h.strip_edges().to_lower()
+	return host == "localhost" or host == "::1" or host.begins_with("127.")

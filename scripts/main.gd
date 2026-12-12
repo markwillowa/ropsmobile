@@ -39,7 +39,7 @@ func _ready() -> void:
 
 	_connect_signals()
 
-	login_screen.set_defaults(str(endpoint.get("host", "127.0.0.1")), int(endpoint.get("login_port", 6900)), profile)
+	login_screen.set_defaults(str(endpoint.get("host", "52.63.183.124")), int(endpoint.get("login_port", 6900)), profile)
 	_show_only_screen("login")
 
 
